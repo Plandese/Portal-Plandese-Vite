@@ -1708,9 +1708,21 @@ async function carimbarPDF(blob, f, cc, pos){
   // Constrói um PDF novo com as páginas do original embutidas. Reescrever o original no sítio deixa o Acrobat
   // sem abrir muitos PDFs (assinados digitalmente, formulários, estruturas especiais); assim o resultado é sempre limpo.
   // O original (com a eventual assinatura) é guardado à parte.
-  const src = await PDFDocument.load(await blob.arrayBuffer(), { ignoreEncryption: true });
-  const out = await PDFDocument.create();
-  const embeds = await out.embedPdf(src, src.getPageIndices());
+  const buf = await blob.arrayBuffer();
+  let out = await PDFDocument.create(), embeds;
+  try{
+    const src = await PDFDocument.load(buf.slice(0), { ignoreEncryption: true });
+    // encriptado: o pdf-lib não decifra o conteúdo (sairia em branco ou corrompido)
+    if(src.isEncrypted) throw new Error('PDF encriptado');
+    const emb = await out.embedPdf(src, src.getPageIndices());
+    embeds = emb.map(e => ({ width: e.width, height: e.height, desenhar: page => page.drawPage(e) }));
+  } catch(e){
+    // PDF encriptado (protegido contra alterações) ou com estrutura que o pdf-lib não lê:
+    // as páginas são desenhadas pelo pdf.js (que decifra) e embutidas como imagem
+    console.warn('Carimbo: pdf-lib não lê este PDF, usa imagem das páginas:', e);
+    out = await PDFDocument.create();
+    embeds = await _paginasComoImagem(buf, out);
+  }
   const bold = await out.embedFont(StandardFonts.HelveticaBold);
   const reg  = await out.embedFont(StandardFonts.Helvetica);
   const alvo = Math.min(Math.max((pos?.page || 1) - 1, 0), embeds.length - 1);
@@ -1718,7 +1730,7 @@ async function carimbarPDF(blob, f, cc, pos){
   embeds.forEach((e, i) => {
     const { width, height } = e;
     const page = out.addPage([width, height]);
-    page.drawPage(e);
+    e.desenhar(page);
     if(i !== alvo) return;
     const cx = pos?.cx ?? 0.8, cy = pos?.cy ?? 0.07;
     const x = Math.min(Math.max(cx * width - lay.w / 2, 4), width - lay.w - 4);
@@ -1733,6 +1745,28 @@ async function carimbarPDF(blob, f, cc, pos){
     });
   });
   return new Blob([await out.save({ useObjectStreams: false })], { type: 'application/pdf' });
+}
+
+// Desenha cada página com o pdf.js (2× para ficar nítido) e embute-a como JPEG, com o tamanho original em pontos
+async function _paginasComoImagem(buf, out){
+  const pdfjsLib = await getPdfjs();
+  const pdf = await pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+  const paginas = [];
+  for(let p = 1; p <= pdf.numPages; p++){
+    const page = await pdf.getPage(p);
+    const vp1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 2 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const jpg = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+    const img = await out.embedJpg(await jpg.arrayBuffer());
+    const width = vp1.width, height = vp1.height;
+    paginas.push({ width, height, desenhar: pg => pg.drawImage(img, { x: 0, y: 0, width, height }) });
+  }
+  pdf.destroy?.();
+  return paginas;
 }
 
 // Aprovações a carimbar/guardar em segundo plano (a Dropbox demora uns segundos por ficheiro)
