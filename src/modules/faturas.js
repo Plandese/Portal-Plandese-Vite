@@ -104,7 +104,7 @@ async function processQueueItem(item){
   item.status='processing'; item.progress=2; renderQueue();
   try{
     const fat = await lerFaturaDoFicheiro(item);
-    if(faturaDuplicada(fat)){
+    if(await faturaDuplicadaServidor(fat)){
       item.status='error'; item.error='Fatura já existe no portal (mesmo NIF e número)'; renderQueue();
       showToast(`${item.name}: já existe uma fatura ${fat.numero} de ${fat.fornecedor}`);
       return;
@@ -118,6 +118,8 @@ async function processQueueItem(item){
       try{ dbxPath = await dropboxUploadTeam(item._file, `${_pastaPendentes()}/${nomeSeguro}`); }
       catch(e){ console.warn('Upload Dropbox falhou:', e); showToast('Fatura lida, mas não foi possível guardar o ficheiro na Dropbox: ' + e.message); }
     } else showToast('Dropbox desligada — a fatura fica sem ficheiro e não poderá ser carimbada ao aprovar');
+    // Se o servidor recusar (duplicada) o ficheiro carregado NÃO se apaga: com o mesmo conteúdo a Dropbox
+    // devolve o caminho do ficheiro que já lá estava, que pertence à fatura original.
     await registarFaturaLida(fat, dbxPath);
     item.status='done'; item.progress=100; renderQueue();
     showToast(`Fatura ${fat.numero||''} de ${fat.fornecedor||'fornecedor'} lida e pendente de aprovação`);
@@ -131,9 +133,29 @@ async function processQueueItem(item){
 }
 
 const _normNum = v => String(v||'').replace(/[^a-z0-9]/gi,'').toLowerCase();
-function faturaDuplicada(fat){
-  return !!fat.nif && !!fat.numero && FATURAS.some(f => f.nif === fat.nif && _normNum(f.numero) === _normNum(fat.numero));
+const _normForn = v => String(v||'').trim().toLowerCase();
+// Mesma regra do servidor (trigger faturas_bloquear_duplicada): mesmo número e, além disso, mesmo NIF,
+// mesmo fornecedor ou mesmo total na mesma data — o NIF lido pelo Claude nem sempre é o mesmo.
+function _mesmaFatura(a, b){
+  if(!_normNum(a.numero) || _normNum(a.numero) !== _normNum(b.numero)) return false;
+  return (!!a.nif && a.nif === b.nif)
+      || (!!_normForn(a.fornecedor) && _normForn(a.fornecedor) === _normForn(b.fornecedor))
+      || (a.total != null && Number(a.total) === Number(b.total) && !!a.data && a.data === b.data);
 }
+function faturaDuplicada(fat){
+  return FATURAS.some(f => f !== fat && _mesmaFatura(f, fat));
+}
+// Confirma também na base de dados (a lista em memória pode estar desatualizada se outra pessoa carregou a fatura)
+async function faturaDuplicadaServidor(fat){
+  if(faturaDuplicada(fat)) return true;
+  const digitos = (String(fat.numero||'').match(/\d+/g) || []).sort((a,b)=>b.length-a.length)[0];
+  if(!digitos) return false;
+  try{
+    const { data } = await sb.from('faturas').select('id,numero,nif,fornecedor,total,data').ilike('numero', `%${digitos}%`).limit(50);
+    return (data||[]).some(r => _mesmaFatura(r, fat));
+  } catch(e){ return false; }   // sem rede: o servidor ainda trava no insert
+}
+const _ehDuplicada = e => e?.code === '23505' && /duplicada/i.test(e?.message || '');
 
 // Guarda uma fatura já lida pelo Claude como "pendente de aprovação" e mostra-a na lista
 async function registarFaturaLida(fat, dropboxPath){
@@ -144,7 +166,10 @@ async function registarFaturaLida(fat, dropboxPath){
     fat.ficheiroUrl = await dropboxLinkTeam(dropboxPath) || '';
   }
   FATURAS.push(fat);
-  await sbSaveFatura(fat);
+  if(!await sbSaveFatura(fat)){
+    renderFaturas(); atualizaKPIs();
+    throw new Error(fat._dup ? 'Fatura já existe no portal' : 'Não foi possível guardar a fatura');
+  }
   renderFaturas(); atualizaKPIs();
   // Sem notificações na inserção: os diretores só são avisados quando a fatura passa a "Por aprovar" (confirmarCentroCusto)
 }
@@ -868,7 +893,16 @@ async function sbSaveFatura(f){
       if(error) throw error;
       f._dbId = data.id;
     }
-  } catch(e){ console.warn('Erro ao guardar fatura:', e); }
+    return true;
+  } catch(e){
+    console.warn('Erro ao guardar fatura:', e);
+    if(_ehDuplicada(e)){
+      f._dup = true;
+      if(!f._dbId){ const i = FATURAS.indexOf(f); if(i >= 0) FATURAS.splice(i, 1); }   // não fica na lista uma fatura que o servidor recusou
+      showToast(`Fatura ${f.numero||''} de ${f.fornecedor||'fornecedor'} já existe no portal — não foi gravada`);
+    }
+    return false;
+  }
 }
 
 async function sbDeleteFatura(dbId){
@@ -1661,10 +1695,11 @@ async function importarFaturasDropbox(){
         const file = new File([blob], e.name, { type: blob.type || (/\.pdf$/i.test(e.name) ? 'application/pdf' : '') });
         const item = { id: ++_fatSeq, name: e.name, size: file.size, status:'processing', progress:0, _file:file };
         const fat = await lerFaturaDoFicheiro(item);
-        if(faturaDuplicada(fat)){ duplicadas++; continue; }
+        if(await faturaDuplicadaServidor(fat)){ duplicadas++; continue; }
         await registarFaturaLida(fat, e.path_display);
         ok++;
       } catch(err){
+        if(/já existe/.test(err.message)){ duplicadas++; continue; }
         console.warn('Importação Dropbox falhou:', e.name, err); falhas++; ultimoErro = err.message;
         if(/ANTHROPIC_API_KEY/.test(err.message)) break; // sem chave, não vale a pena continuar
       }
@@ -2300,7 +2335,7 @@ async function fssSave(){
   // Adicionar à lista, persistir e fechar
   FATURAS.push(_fssFat);
   renderFaturas(); atualizaKPIs();
-  await sbSaveFatura(_fssFat);
+  if(!await sbSaveFatura(_fssFat) && _fssFat._dup){ renderFaturas(); atualizaKPIs(); return; }
 
   // Upload Dropbox (se ligado e ficheiro disponível)
   if(dropboxIsConnected() && _fssItem?._file){
