@@ -64,6 +64,21 @@ function eqObraNome(eq){
   const o = eq.obraId && (S.OBRAS||[]).find(x=>x.id===eq.obraId);
   return o ? o.nome : (eq.ultimoLocal||'');
 }
+// Situação: em obra (normal), em pausa (sem obra, ex. estaleiro) ou arquivo (aluguer devolvido / fora de uso)
+const EQ_SIT = { em_obra:'Em obra', pausa:'Em pausa', arquivo:'Arquivo' };
+const eqSit = eq => EQ_SIT[eq?.situacao] ? eq.situacao : 'em_obra';
+function eqSitBadge(eq){
+  const s = eqSit(eq);
+  return s==='em_obra' ? '' : `<span class="eq-est-badge ${s==='pausa'?'eq-est-man':'eq-sit-arq'}">${EQ_SIT[s]}</span>`;
+}
+// Texto do local para mostrar: arquivo/pausa em vez da obra
+function eqLocalTxt(eq, vazio='Sem localização registada'){
+  const s = eqSit(eq);
+  if(s==='arquivo') return 'Arquivo';
+  if(s==='pausa') return 'Em pausa (sem obra)';
+  return eqObraNome(eq) || vazio;
+}
+const eqAtivos = () => EQUIPAMENTOS.filter(e=>eqSit(e)!=='arquivo');
 function eqPropBadge(eq){
   return eq.propriedade==='aluguer' ? '<span class="eq-prop-tag eq-prop-alu">Aluguer</span>' : '<span class="eq-prop-tag eq-prop-pla">Plandese</span>';
 }
@@ -90,14 +105,21 @@ function eqFromRow(row){
     ultimoLng:row.ultimo_lng||null, ultimoRegisto:row.ultimo_registo||null,
     codigo:row.codigo||'', matricula:row.matricula||'', marcaModelo:row.marca_modelo||'',
     ano:row.ano==null?'':row.ano, combustivel:row.combustivel||'',
-    propriedade:row.propriedade||'propria', estado:row.estado||'operacional',
+    propriedade:row.propriedade||'propria', estado:row.estado||'operacional', situacao:row.situacao||'em_obra',
     condutor:row.condutor||'', kmsHoras:row.kms_horas==null?'':row.kms_horas,
     seguroValidade:row.seguro_validade||'', ipoValidade:row.ipo_validade||'',
     fornecedor:row.fornecedor||'', dataAquisicao:row.data_aquisicao||'',
     valorAquisicao:row.valor_aquisicao==null?'':row.valor_aquisicao, garantiaAte:row.garantia_ate||''
   };
 }
-function eqToRow(eq){
+// semLocal: não envia obra/local (evita repor uma obra antiga guardada no dispositivo depois de o servidor a ter mudado)
+// A situação (em obra / em pausa / arquivo) nunca vai aqui: muda pelas ações próprias e pelos triggers do servidor.
+function eqToRow(eq, semLocal){
+  const r = eqToRowTudo(eq);
+  if(semLocal) ['obra_id','ultimo_local','ultimo_lat','ultimo_lng','ultimo_registo'].forEach(k=>delete r[k]);
+  return r;
+}
+function eqToRowTudo(eq){
   return {
     id:eq.id, nome:eq.nome, categoria:eq.categoria,
     serie:eq.serie||null, descricao:eq.descricao||null, criado_em:eq.criadoEm,
@@ -151,6 +173,7 @@ function showEqAlert(msg){
 const _eqDesk = () => document.body.classList.contains('device-desktop') && !document.body.classList.contains('enc-mode');
 let _eqEstFiltro = 'todos';
 let _eqCatFiltro = 'todas';
+let _eqSitFiltro = 'ativos';   // 'ativos' (em obra + em pausa) | 'em_obra' | 'pausa' | 'arquivo'
 let _eqVista = 'lista';   // 'lista' (por defeito) | 'cartoes'
 try{ if(localStorage.getItem('plandese_eq_vista')==='cartoes') _eqVista='cartoes'; }catch(e){}
 const _EQ_IC = {
@@ -164,11 +187,12 @@ function _eqRenderKpisDesk(){
   const box = document.getElementById('eq-kpis-d');
   if(!box) return;
   if(!_eqDesk()){ box.innerHTML=''; return; }
-  const n = g => EQUIPAMENTOS.filter(e=>_eqGrupoEstado(e.estado)===g).length;
+  const ativos = eqAtivos();
+  const n = g => ativos.filter(e=>_eqGrupoEstado(e.estado)===g).length;
   const hoje = new Date().setHours(0,0,0,0);
-  const expira = EQUIPAMENTOS.filter(e=>[e.seguroValidade,e.ipoValidade,e.garantiaAte].some(d=>d && Math.ceil((new Date(d+'T00:00:00')-hoje)/86400000)<=30)).length;
+  const expira = ativos.filter(e=>[e.seguroValidade,e.ipoValidade,e.garantiaAte].some(d=>d && Math.ceil((new Date(d+'T00:00:00')-hoje)/86400000)<=30)).length;
   const k = (cls,l,v,sub)=>`<div class="cmp-kpi ${cls}"><div class="cmp-kpi-label">${l}</div><div class="cmp-kpi-value">${v}</div><div class="cmp-kpi-sub">${sub}</div></div>`;
-  box.innerHTML = k('blue','Equipamentos',EQUIPAMENTOS.length,'na base de dados')+k('green','Operacionais',n('operacional'),'prontos a trabalhar')
+  box.innerHTML = k('blue','Equipamentos',ativos.length,'em obra ou em pausa')+k('green','Operacionais',n('operacional'),'prontos a trabalhar')
     + k('yellow','Em manutenção',n('manutencao'),'manutenção ou oficina')+k('red','Parados',n('parada'),'sem poder trabalhar')
     + k('orange','Validades',expira,'seguro, IPO ou garantia a ≤ 30 dias');
 }
@@ -177,7 +201,10 @@ function _eqRenderChipsDesk(){
   const box = document.getElementById('eq-chips-d');
   if(!box) return;
   if(!_eqDesk()){ box.innerHTML=''; return; }
-  box.innerHTML = [['todas','Todas','Todas as categorias'],...Object.entries(EQ_CATS).map(([k,v])=>[k,_EQ_CAT_CURTO[k],v.label])]
+  const nSit = s => EQUIPAMENTOS.filter(e=>eqSit(e)===s).length;
+  box.innerHTML = `<div class="eq-sit-tg" role="group" aria-label="Situação">${[['ativos','Ativos',EQUIPAMENTOS.length-nSit('arquivo')],['em_obra','Em obra',nSit('em_obra')],['pausa','Em pausa',nSit('pausa')],['arquivo','Arquivo',nSit('arquivo')]]
+      .map(([k,l,v])=>`<button type="button" class="d-chip-f${_eqSitFiltro===k?' on':''}" data-eqs="${k}">${l}<b>${v}</b></button>`).join('')}</div>`
+    + [['todas','Todas','Todas as categorias'],...Object.entries(EQ_CATS).map(([k,v])=>[k,_EQ_CAT_CURTO[k],v.label])]
       .map(([k,l,t])=>`<button type="button" class="d-chip-f${_eqCatFiltro===k?' on':''}" data-eqc="${k}" title="${eqEsc(t)}">${l}${k==='todas'?'':`<b>${EQUIPAMENTOS.filter(e=>eqCatNorm(e.categoria)===k).length}</b>`}</button>`).join('')
     + `<div class="eq-vista-tg" role="group" aria-label="Vista">
         <button type="button" class="${_eqVista==='lista'?'on':''}" data-eqv="lista" title="Ver em lista"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Lista</span></button>
@@ -197,14 +224,14 @@ function _eqRowDesk(eq){
     <td>${ident}</td>
     <td>${eqPropBadge(eq)}</td>
     <td>${eqEstadoBadge(eq.estado)}</td>
-    <td>${eqEsc(eqObraNome(eq)||'—')}${quando?` <small class="eq-t-quando">${eqEsc(quando)}</small>`:''}</td>
+    <td>${eqSit(eq)==='em_obra'?eqEsc(eqObraNome(eq)||'—'):eqSitBadge(eq)}${quando?` <small class="eq-t-quando">${eqEsc(quando)}</small>`:''}</td>
     <td>${fd(feitas[feitas.length-1])}</td><td>${fd(pend[0])}</td></tr>`;
 }
 function _eqTabelaDesk(lista){
   return `<div class="eq-tbl-wrap"><table class="eq-tbl"><thead><tr><th>Equipamento</th><th>Categoria</th><th>Código / Matrícula</th><th>Propriedade</th><th>Estado</th><th>Obra / Centro de custo</th><th>Últ. manutenção</th><th>Próxima</th></tr></thead><tbody>${lista.map(_eqRowDesk).join('')}</tbody></table></div>`;
 }
 function _eqCardDesk(eq){
-  const ult = eq.ultimoLocal || 'Sem localização registada';
+  const ult = eqLocalTxt(eq);
   const sub = [eq.codigo, eq.matricula].filter(Boolean).map(eqEsc).join(' · ');
   const quando = eq.ultimoRegisto ? eqTimeAgo(new Date(eq.ultimoRegisto)) : '';
   const fd = iso => iso ? iso.slice(0,10).split('-').reverse().join('/') : '—';
@@ -226,6 +253,8 @@ document.addEventListener('click', ev => {
     renderEqBusca();
     return;
   }
+  const st = ev.target.closest('[data-eqs]');
+  if(st){ _eqSitFiltro = st.dataset.eqs; renderEqBusca(); return; }
   const c = ev.target.closest('[data-eqc]');
   if(c){ _eqCatFiltro = c.dataset.eqc; renderEqBusca(); return; }
   const b = ev.target.closest('[data-eqf]');
@@ -235,7 +264,7 @@ document.addEventListener('click', ev => {
 });
 
 function updateEqKPIs(){
-  const total = EQUIPAMENTOS.length;
+  const total = eqAtivos().length;
   const nb = document.getElementById('nb-eq');
   if(nb) nb.textContent = total;
   const equipIds = new Set(EQUIPAMENTOS.map(e=>e.id));
@@ -269,14 +298,14 @@ function renderEqPorObra(){
   const map = {};
   EQUIPAMENTOS.forEach(eq=>{
     // agrupa pela obra associada (assim 0065/O065 ficam juntos); sem obra, pelo texto do último local
-    const key = eq.obraId || eq.ultimoLocal || '__sem_local__';
-    if(!map[key]) map[key] = { nome: eqObraNome(eq) || 'Sem localização registada', items: [] };
+    // em pausa e arquivo ficam em cartões próprios, no fim
+    const sit = eqSit(eq);
+    const key = sit!=='em_obra' ? '__'+sit+'__' : (eq.obraId || eq.ultimoLocal || '__sem_local__');
+    if(!map[key]) map[key] = { nome: sit!=='em_obra' ? EQ_SIT[sit] : (eqObraNome(eq) || 'Sem localização registada'), sit, items: [] };
     map[key].items.push(eq);
   });
-  const semLocal = map['__sem_local__'];
-  delete map['__sem_local__'];
-  const obras = Object.values(map).sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
-  if(semLocal) obras.push(semLocal);
+  const fim = ['__sem_local__','__pausa__','__arquivo__'].map(k=>{ const g=map[k]; delete map[k]; return g; }).filter(Boolean);
+  const obras = Object.values(map).sort((a,b)=>a.nome.localeCompare(b.nome,'pt')).concat(fim);
   _eqObraGroups = obras;
   if(!obras.length){ grid.innerHTML=''; if(empty) empty.style.display=''; return; }
   if(empty) empty.style.display='none';
@@ -354,16 +383,20 @@ let _eqTr = { a:'', b:'' }, _eqTrArrastar = null;
 function _eqTrLocais(){
   const m = new Map();
   (S.OBRAS||[]).forEach(o=>{ if(o.ativa!==false || EQUIPAMENTOS.some(e=>e.obraId===o.id)) m.set('o:'+o.id, o.nome); });
-  EQUIPAMENTOS.forEach(e=>{ if(!e.obraId && e.ultimoLocal) m.set('t:'+e.ultimoLocal, e.ultimoLocal); });
+  EQUIPAMENTOS.forEach(e=>{ if(eqSit(e)==='em_obra' && !e.obraId && e.ultimoLocal) m.set('t:'+e.ultimoLocal, e.ultimoLocal); });
   // um local escolhido continua na lista mesmo depois de ficar sem equipamentos (para se poder voltar a largar lá)
   [_eqTr.a,_eqTr.b].forEach(k=>{ if(k && !m.has(k)) m.set(k, _eqTrNome(k)||k.slice(2)); });
-  return [...m].sort((x,y)=>x[1].localeCompare(y[1],'pt'));
+  ['s:pausa','s:arquivo'].forEach(k=>m.delete(k));
+  // «Em pausa» e «Arquivo» aparecem sempre, no fim da lista
+  return [...m].sort((x,y)=>x[1].localeCompare(y[1],'pt')).concat([['s:pausa',EQ_SIT.pausa],['s:arquivo',EQ_SIT.arquivo]]);
 }
-const _eqTrNome = k => k.startsWith('o:') ? ((S.OBRAS||[]).find(o=>o.id===k.slice(2))?.nome || '') : k.slice(2);
+const _eqTrNome = k => k.startsWith('o:') ? ((S.OBRAS||[]).find(o=>o.id===k.slice(2))?.nome || '') : k.startsWith('s:') ? (EQ_SIT[k.slice(2)]||'') : k.slice(2);
 const _eqTrItens = k => !k ? [] : EQUIPAMENTOS
-  .filter(e=> k.startsWith('o:') ? e.obraId===k.slice(2) : (!e.obraId && e.ultimoLocal===k.slice(2)))
+  .filter(e=> k.startsWith('s:') ? eqSit(e)===k.slice(2)
+    : eqSit(e)!=='em_obra' ? false
+    : k.startsWith('o:') ? e.obraId===k.slice(2) : (!e.obraId && e.ultimoLocal===k.slice(2)))
   .sort((a,b)=>_eqOrdemEstado(a)-_eqOrdemEstado(b)||a.nome.localeCompare(b.nome,'pt'));
-const _eqTrChave = eq => eq.obraId ? 'o:'+eq.obraId : (eq.ultimoLocal ? 't:'+eq.ultimoLocal : '');
+const _eqTrChave = eq => eqSit(eq)!=='em_obra' ? 's:'+eqSit(eq) : eq.obraId ? 'o:'+eq.obraId : (eq.ultimoLocal ? 't:'+eq.ultimoLocal : '');
 
 function eqTransfAbrir(i){
   // abre já com a obra do cartão (se vier de um cartão) do lado esquerdo
@@ -374,7 +407,7 @@ function eqTransfAbrir(i){
     el = document.createElement('div');
     el.className = 'modal-bg'; el.id = 'modal-eq-transf';
     el.innerHTML = `<div class="modal eqt-modal" role="dialog" aria-label="Transferir equipamentos entre obras">
-      <div class="eqt-h"><div><h2>Transferir entre obras</h2><p>Escolha duas obras e arraste os equipamentos de uma para a outra.</p></div>
+      <div class="eqt-h"><div><h2>Transferir entre obras</h2><p>Escolha duas obras e arraste os equipamentos de uma para a outra. «Em pausa» e «Arquivo» estão no fim da lista.</p></div>
         <button type="button" class="eqt-x" data-eqt="fechar" aria-label="Fechar">×</button></div>
       <div class="eqt-cols">${['a','b'].map(l=>`<section class="eqt-col" data-lado="${l}">
           <label class="eqt-lbl" for="eqt-sel-${l}">${l==='a'?'Obra de origem':'Obra de destino'}</label>
@@ -446,29 +479,38 @@ function _eqTrDesenhar(){
         : `<div class="eqt-vazio">${todos.length?'Nenhum equipamento corresponde ao filtro.':'Sem equipamentos. Arraste para aqui.'}</div>`;
   });
 }
-async function _eqTrMover(eqId, destino){
-  const eq=EQUIPAMENTOS.find(e=>e.id===eqId); if(!eq) return;
-  const de=eqObraNome(eq)||'sem local', para=_eqTrNome(destino);
-  const antes={ obraId:eq.obraId, ultimoLocal:eq.ultimoLocal, ultimoRegisto:eq.ultimoRegisto, ultimoLat:eq.ultimoLat, ultimoLng:eq.ultimoLng };
+// Muda a obra / situação de um equipamento no servidor e regista o movimento no histórico.
+// destino: 'o:<obra>' | 't:<texto>' | 's:pausa' | 's:arquivo'. No servidor, um aluguer que muda de obra
+// fecha o período na obra antiga e abre na nova; passar a Arquivo fecha-o como recolha.
+async function _eqMudarLocal(eqId, destino, obs){
+  const eq=EQUIPAMENTOS.find(e=>e.id===eqId); if(!eq) return false;
+  const de=eqLocalTxt(eq,'sem local'), para=_eqTrNome(destino);
+  const antes={ obraId:eq.obraId, ultimoLocal:eq.ultimoLocal, ultimoRegisto:eq.ultimoRegisto, ultimoLat:eq.ultimoLat, ultimoLng:eq.ultimoLng, situacao:eq.situacao };
   const agora=new Date().toISOString(), obraId=destino.startsWith('o:')?destino.slice(2):null;
+  const sit=destino.startsWith('s:')?destino.slice(2):'em_obra';
   // a localização GPS antiga deixa de valer depois de mudar de obra
-  Object.assign(eq,{ obraId, ultimoLocal:para, ultimoRegisto:agora, ultimoLat:null, ultimoLng:null });
+  const local=sit==='em_obra'?para:null;
+  Object.assign(eq,{ obraId, ultimoLocal:local, ultimoRegisto:agora, ultimoLat:null, ultimoLng:null, situacao:sit });
   _eqTrDesenhar();
   const {data,error}=await sb.from('equipamentos')
-    .update({ obra_id:obraId, ultimo_local:para, ultimo_registo:agora, ultimo_lat:null, ultimo_lng:null }).eq('id',eqId).select('id');
+    .update({ obra_id:obraId, ultimo_local:local, ultimo_registo:agora, ultimo_lat:null, ultimo_lng:null, situacao:sit }).eq('id',eqId).select('*');
   if(error||!data?.length){
     Object.assign(eq,antes); _eqTrDesenhar();
-    showToast('Não foi possível transferir: '+(error?.message||'sem permissão')); return;
+    showToast('Não foi possível mudar o equipamento: '+(error?.message||'sem permissão')); return false;
   }
+  Object.assign(eq, eqFromRow(data[0]));
+  delete EQ_ALUGUERES[eqId];
   saveEqLocal();
   const quem=S.currentUser?.nome||S.currentUser?.key||'Portal';
-  const mov={ equip_id:eqId, obra_id:obraId, obra_nome:para, obs:`Transferido de «${de}» no portal`.slice(0,500), encarregado:String(quem).slice(0,100), criado_em:agora };
+  const mov={ equip_id:eqId, obra_id:obraId, obra_nome:para, obs:(obs||`Transferido de «${de}» no portal`).slice(0,500), encarregado:String(quem).slice(0,100), criado_em:agora };
   const {error:em}=await sb.from('eq_movimentos').insert(mov);
   if(em) console.warn('eq_movimentos:',em);
   else EQ_MOVIMENTOS.push({ id:'MOV'+Date.now().toString(36).toUpperCase(), equipId:eqId, obraId, obraNome:para, lat:null, lng:null, obs:mov.obs, encarregado:mov.encarregado, criadoEm:agora });
   showToast(`${eq.nome} → ${para}`);
   R.emitEvent?.({ acao:`Equipamento transferido: ${eq.nome} → ${para}`, seccao:'equipamentos' });
+  return true;
 }
+const _eqTrMover = (eqId, destino) => _eqMudarLocal(eqId, destino);
 
 // ── Vista "Manutenção" (quadro Pendente/Resolvida) ──
 // Miniaturas das fotografias de um pedido (bucket privado → URLs assinados, carregados após o render)
@@ -604,7 +646,7 @@ function renderEquipamentos(){
 
 // ── Pesquisa de equipamento (vista "Lista") ──
 function _eqBuscaRowHtml(eq){
-  const ult  = eq.ultimoLocal||'Sem localização registada';
+  const ult  = eqLocalTxt(eq);
   const sub  = [eq.matricula, eq.codigo&&('Nº '+eq.codigo), eq.marcaModelo].filter(Boolean).map(eqEsc).join(' · ');
   const pend = eqPendentes(eq.id).length;
   const vals = eqValChip('Seguro',eq.seguroValidade)+eqValChip('IPO',eq.ipoValidade)+eqValChip('Garantia',eq.garantiaAte);
@@ -613,7 +655,7 @@ function _eqBuscaRowHtml(eq){
       <div style="flex:1;min-width:200px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="font-weight:700;color:var(--gray-900)">${eqEsc(eq.nome)}</span>
-          ${eqCatBadge(eq.categoria)}${eqEstadoBadge(eq.estado)}${eq.propriedade==='aluguer'?'<span class="eq-prop-badge">Aluguer</span>':''}${pend?`<span class="eq-pend-dot" title="Manutenções pendentes" style="position:static">${pend}</span>`:''}
+          ${eqCatBadge(eq.categoria)}${eqEstadoBadge(eq.estado)}${eqSitBadge(eq)}${eq.propriedade==='aluguer'?'<span class="eq-prop-badge">Aluguer</span>':''}${pend?`<span class="eq-pend-dot" title="Manutenções pendentes" style="position:static">${pend}</span>`:''}
         </div>
         ${sub?`<div style="font-size:12px;color:var(--gray-500);margin-top:3px">${sub}</div>`:''}
         <div style="font-size:11px;color:var(--gray-400);margin-top:3px">${eqEsc(ult)}</div>
@@ -665,10 +707,10 @@ function abrirEqDetalhe(id){
   box.innerHTML = `<div class="dr-h" style="margin-bottom:16px">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="dr-t" style="font-size:18px;font-weight:700;color:var(--gray-900)">${eqEsc(eq.nome)}</span>
-        ${eqCatBadge(eq.categoria)}${eqEstadoBadge(eq.estado)}
+        ${eqCatBadge(eq.categoria)}${eqEstadoBadge(eq.estado)}${eqSitBadge(eq)}
       </div>
       ${sub?`<div style="font-size:12px;color:var(--gray-500);margin-top:4px">${sub}</div>`:''}
-      <div style="font-size:12px;color:var(--gray-400);margin-top:3px">${eqEsc(eq.ultimoLocal||'Sem localização registada')}</div>
+      <div style="font-size:12px;color:var(--gray-400);margin-top:3px">${eqEsc(eqSit(eq)==='em_obra'?(eq.ultimoLocal||'Sem localização registada'):eqLocalTxt(eq))}</div>
       <div id="meqd-contador" class="eq-contador" hidden></div>
     </div>
     ${eq.propriedade==='aluguer'?`<div id="meqd-aluguer" class="eq-alu-box"></div>`:''}
@@ -678,6 +720,9 @@ function abrirEqDetalhe(id){
       ${opt(`<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>`,'Histórico','Movimentos e localizações anteriores',`showEqHistorico('${eq.id}')`)}
       ${opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,'Documentação','Documentos, seguros, manutenções, garantias, sinistros e fotos',`eqAbrirDocs('${eq.id}')`,'<span class="eq-doc-n" id="meqd-docn" style="display:none"></span>')}
       ${opt(`<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,'Editar registo','Alterar os dados do equipamento',`editEquipamento('${eq.id}')`)}
+      ${eq.propriedade==='aluguer'?'':eqSit(eq)==='em_obra'&&(eq.obraId||eq.ultimoLocal)
+        ? opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,'Retirar da obra','Sai da obra e fica «Em pausa», sem obra',`eqRetirarDaObra('${eq.id}')`)
+        : opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/></svg>`,'Colocar em obra',eqSit(eq)==='arquivo'?'Está no Arquivo · escolher a obra':'Está em pausa · escolher a obra',`eqColocarEmObra('${eq.id}')`)}
       ${opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`,'Localização',(eq.ultimoLat&&eq.ultimoLng?'<span id="meqd-cidade">A obter cidade…</span>':'Sem localização GPS registada'),`eqVerLocalizacao('${eq.id}')`)}
     </div>`;
   openModal('modal-eq-det');
@@ -706,22 +751,27 @@ function eqAluguerRender(id){
   const atual=rows.find(r=>!r.recolhido_em);
   let cls,tit,sub;
   if(atual&&atual.pedido_recolha_em){ cls='eq-alu-btn eq-alu-amarelo'; tit='Recolha pedida em '+_eqFd(atual.pedido_recolha_em); sub='Volta a clicar quando a recolha já tiver sido feita'; }
-  else if(!atual&&rows.length){ cls='eq-alu-btn eq-alu-vermelho'; tit='Equipamento já recolhido'; sub='Volta a clicar se o equipamento for entregue de novo em obra'; }
+  else if(!atual&&rows.length){ cls='eq-alu-btn eq-alu-vermelho'; tit='Equipamento já recolhido'+(rows[0].recolhido_em?' em '+_eqFd(rows[0].recolhido_em):'')+(eqSit(EQUIPAMENTOS.find(e=>e.id===id))==='arquivo'?' · Arquivo':''); sub='Clica se o equipamento for entregue de novo numa obra (escolhes a obra)'; }
   else { cls='eq-alu-btn eq-alu-azul'; tit='Pedido de recolha'; sub='Clica para pedir ao fornecedor a recolha do equipamento'; }
   const linhas=rows.map(r=>{
     const fim=r.recolhido_em||hoje, dias=_eqDias(r.entrega_em,fim);
-    return `<tr><td>${eqEsc(r.obra_nome||'—')}</td><td>${_eqFd(r.entrega_em)}</td><td>${r.recolhido_em?_eqFd(r.recolhido_em):'<span class="eq-alu-em">Em obra</span>'}</td><td class="r">${dias} ${dias===1?'dia':'dias'}</td></tr>`;
+    const saida = !r.recolhido_em ? '<span class="eq-alu-em">Em obra</span>' : r.fim_tipo==='transferencia' ? `${_eqFd(r.recolhido_em)} <span class="eq-alu-tr">Transferido</span>` : _eqFd(r.recolhido_em);
+    return `<tr><td>${eqEsc(r.obra_nome||'—')}</td><td>${_eqFd(r.entrega_em)}</td><td>${saida}</td><td class="r">${dias} ${dias===1?'dia':'dias'}</td></tr>`;
   }).join('');
   const total=rows.reduce((t,r)=>t+_eqDias(r.entrega_em,r.recolhido_em||hoje),0);
   box.innerHTML=`<button type="button" class="${cls}" onclick="eqAluguerClick('${id}')"><b>${tit}</b><small>${sub}</small></button>
-    ${rows.length?`<div class="eq-alu-hist"><div class="eq-alu-h">Histórico em obra</div><table><thead><tr><th>Obra</th><th>Entregue</th><th>Recolhido</th><th class="r">Dias</th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td colspan="3">Total em obra</td><td class="r">${total} ${total===1?'dia':'dias'}</td></tr></tfoot></table></div>`:''}`;
+    ${rows.length?`<div class="eq-alu-hist"><div class="eq-alu-h">Histórico em obra</div><table><thead><tr><th>Obra</th><th>Entregue</th><th>Saída</th><th class="r">Dias</th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td colspan="3">Total em obra</td><td class="r">${total} ${total===1?'dia':'dias'}</td></tr></tfoot></table></div>`:''}`;
 }
 async function eqAluguerClick(id){
   const eq=EQUIPAMENTOS.find(e=>e.id===id); if(!eq) return;
   const rows=EQ_ALUGUERES[id]||[], hoje=_eqHoje(), atual=rows.find(r=>!r.recolhido_em);
   let r;
+  if(!atual&&rows.length){
+    // entregue de novo: escolhe a obra; o servidor abre o novo período em obra
+    eqColocarEmObra(id); return;
+  }
   if(atual&&atual.pedido_recolha_em){
-    r=await sb.from('eq_alugueres').update({recolhido_em:hoje}).eq('id',atual.id);
+    r=await sb.from('eq_alugueres').update({recolhido_em:hoje,fim_tipo:'recolha'}).eq('id',atual.id);
   } else if(atual){
     r=await sb.from('eq_alugueres').update({pedido_recolha_em:hoje}).eq('id',atual.id);
   } else {
@@ -734,9 +784,11 @@ async function eqAluguerClick(id){
       const {data}=await q;
       if(data&&data[0]&&!ultima) entrega=data[0].criado_em.slice(0,10);
     }catch(e){}
-    r=await sb.from('eq_alugueres').insert(rows.length?{equip_id:id,obra_nome:eq.ultimoLocal||null,entrega_em:hoje}:{equip_id:id,obra_nome:eq.ultimoLocal||null,entrega_em:entrega,pedido_recolha_em:hoje});
+    r=await sb.from('eq_alugueres').insert({equip_id:id,obra_id:eq.obraId||null,obra_nome:eqObraNome(eq)||null,entrega_em:entrega,pedido_recolha_em:hoje});
   }
   if(r&&r.error){ console.warn('eqAluguerClick:',r.error); showToast('Não foi possível guardar o pedido de recolha'); return; }
+  // recolhido: o servidor tira o equipamento da obra e passa-o para Arquivo
+  if(atual&&atual.pedido_recolha_em){ await _eqRecarregar(id); showToast('Recolha registada · equipamento passou para Arquivo'); }
   eqAluguerCarregar(id);
   eqRecolhaCarregar({soContar:_eqView!=='recolha'});
 }
@@ -791,13 +843,38 @@ function renderEqRecolha(){
     </div>`).join('');
   }
 }
+// Volta a ler o equipamento do servidor (os triggers podem ter mudado a obra/situação) e redesenha
+async function _eqRecarregar(id, detalhe=true){
+  const novo=await sbFetchEquipamentoById(id); if(!novo) return;
+  const i=EQUIPAMENTOS.findIndex(e=>e.id===id);
+  if(i>=0) EQUIPAMENTOS[i]={...EQUIPAMENTOS[i],...novo}; else EQUIPAMENTOS.push(novo);
+  saveEqLocal(); renderEquipamentos();
+  if(_eqView==='obra') renderEqPorObra();
+  if(detalhe && document.getElementById('modal-eq-det')?.classList.contains('open')) abrirEqDetalhe(id);
+}
+// Plandese: tirar da obra → «Em pausa»
+async function eqRetirarDaObra(id){
+  const eq=EQUIPAMENTOS.find(e=>e.id===id); if(!eq) return;
+  if(!confirm(`Retirar ${eq.nome} de «${eqLocalTxt(eq)}»? Fica «Em pausa», sem obra.`)) return;
+  if(await _eqMudarLocal(id,'s:pausa',`Retirado de «${eqLocalTxt(eq)}» no portal — Em pausa`)) await _eqRecarregar(id);
+}
+// Colocar em obra (Plandese em pausa/arquivo, ou aluguer entregue de novo): escolhe a obra na lista de obras
+function eqColocarEmObra(id){
+  const eq=EQUIPAMENTOS.find(e=>e.id===id); if(!eq) return;
+  eqObrasPickerAbrir(async obraId=>{
+    const o=(S.OBRAS||[]).find(x=>x.id===obraId); if(!o) return;
+    const txt=eq.propriedade==='aluguer'?`Entregue em obra (${o.nome}) no portal`:`Colocado em obra (${o.nome}) no portal — estava ${eqLocalTxt(eq)}`;
+    if(await _eqMudarLocal(id,'o:'+obraId,txt)){ await _eqRecarregar(id); if(eq.propriedade==='aluguer') eqAluguerCarregar(id); }
+  });
+}
 async function eqRecolhaFeita(rowId){
   const it=_eqRecolha.find(x=>x.id===rowId); if(!it) return;
   const eq=EQUIPAMENTOS.find(e=>e.id===it.equip_id);
   if(!confirm(`Confirmar que ${eq?eq.nome:'o equipamento'} já foi recolhido pelo fornecedor?`)) return;
-  const {error}=await sb.from('eq_alugueres').update({recolhido_em:_eqHoje()}).eq('id',rowId);
+  const {error}=await sb.from('eq_alugueres').update({recolhido_em:_eqHoje(),fim_tipo:'recolha'}).eq('id',rowId);
   if(error){ console.warn('eqRecolhaFeita:',error); showToast('Não foi possível marcar como recolhido'); return; }
-  showToast('Recolha registada');
+  await _eqRecarregar(it.equip_id, false);
+  showToast('Recolha registada · equipamento passou para Arquivo');
   if(EQ_ALUGUERES[it.equip_id]) eqAluguerCarregar(it.equip_id);
   eqRecolhaCarregar();
 }
@@ -907,6 +984,7 @@ function renderEqBusca(){
     if(hint) hint.style.display='none';
     _eqRenderChipsDesk();
     const lista = EQUIPAMENTOS.filter(eq =>
+      (_eqSitFiltro==='ativos' ? eqSit(eq)!=='arquivo' : eqSit(eq)===_eqSitFiltro) &&
       (_eqEstFiltro==='todos' || _eqGrupoEstado(eq.estado)===_eqEstFiltro) &&
       (_eqCatFiltro==='todas' || eqCatNorm(eq.categoria)===_eqCatFiltro) &&
       (!term || [eq.nome,eq.serie,eq.matricula,eq.codigo,eq.marcaModelo,eq.condutor,eq.fornecedor,eq.ultimoLocal].join(' ').toLowerCase().includes(term))
@@ -1029,7 +1107,9 @@ function eqPreencherObras(eq){
   sel.dataset.orig=atual;
 }
 // Seletor com todas as obras (ativas e inativas) para quando a obra não está na lista curta
-function eqObrasPickerAbrir(){
+let _eqObrasPickCb = null;   // se definido, a escolha vai para aqui em vez da ficha de edição
+function eqObrasPickerAbrir(cb){
+  _eqObrasPickCb = typeof cb==='function' ? cb : null;
   document.getElementById('meqo-q').value='';
   eqObrasPickerFiltra();
   openModal('modal-eq-obras');
@@ -1042,6 +1122,7 @@ function eqObrasPickerFiltra(){
   document.getElementById('meqo-lista').innerHTML=obras.map(o=>`<div onclick="eqObrasPickerEscolher('${eqEsc(o.id)}')" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid #eef1f6;cursor:pointer;font-size:13.5px"><span>${eqEsc(o.nome)}</span>${tag(o)}</div>`).join('')||'<div style="padding:14px;color:var(--gray-500)">Nenhuma obra encontrada</div>';
 }
 function eqObrasPickerEscolher(id){
+  if(_eqObrasPickCb){ const cb=_eqObrasPickCb; _eqObrasPickCb=null; closeModal('modal-eq-obras'); cb(id); return; }
   const o=(S.OBRAS||[]).find(x=>x.id===id), sel=document.getElementById('meq-obra'); if(!o||!sel) return;
   if(![...sel.options].some(op=>op.value===id)){
     const op=document.createElement('option'); op.value=id; op.textContent=o.nome;
@@ -1073,9 +1154,11 @@ function saveEquipamento(){
     ultimoLng:   ex?ex.ultimoLng:null,   ultimoRegisto:ex?ex.ultimoRegisto:null
   };
   const selObra=document.getElementById('meq-obra');
-  if(selObra && selObra.value!==(selObra.dataset.orig||'')){
+  const localMudou = !!(selObra && selObra.value!==(selObra.dataset.orig||''));
+  if(localMudou){
     const o=(S.OBRAS||[]).find(x=>x.id===selObra.value);
     obj.obraId=o?o.id:null; obj.ultimoLocal=o?o.nome:null; obj.ultimoRegisto=new Date().toISOString();
+    obj.situacao=o?'em_obra':'pausa';
   }
   const listaAntes=EQUIPAMENTOS.slice();
   if(_editingEqId){ const i=EQUIPAMENTOS.findIndex(e=>e.id===_editingEqId); if(i>=0)EQUIPAMENTOS[i]=obj; else EQUIPAMENTOS.push(obj); }
@@ -1086,7 +1169,8 @@ function saveEquipamento(){
   }
   saveEqLocal(); closeModal('modal-equip'); renderEquipamentos(); refreshEqMap();
   showEqAlert('Equipamento guardado com sucesso.');
-  sbUpsertEquipamento(obj);
+  sbUpsertEquipamento(obj, !!ex && !localMudou);
+  if(ex && localMudou) setTimeout(()=>_eqRecarregar(id,false), 1500);
   R.emitEvent?.({ acao:(_editingEqId?'Equipamento atualizado':'Novo equipamento')+': '+nome, seccao:'equipamentos' });
 }
 function apagarEquipamento(){
@@ -1221,9 +1305,9 @@ async function sbFetchEquipamentoById(id){
   }catch(e){ return null; }
 }
 
-function sbUpsertEquipamento(eq){
+function sbUpsertEquipamento(eq, semLocal){
   try{
-    sb.from('equipamentos').upsert(eqToRow(eq)).then(({error})=>{
+    sb.from('equipamentos').upsert(eqToRow(eq, semLocal)).then(({error})=>{
       if(error){ console.warn('sbUpsertEquipamento:',error); showToast('Erro ao sincronizar o equipamento com o servidor'); }
     }).catch(e=>console.warn('sbUpsertEquipamento:',e));
   }catch(e){}
@@ -1501,7 +1585,7 @@ export {
   openEqModal, editEquipamento, saveEquipamento, apagarEquipamento,
   showQrCode, printQrCode, showEqHistorico, exportEquipamentosXLSX, eqAluguerClick, eqQrAbrir, eqQrFechar, eqQrFoto, eqObrasPickerFiltra, eqObrasPickerEscolher,
   openEqManut, eqAbrirDocs, eqManutFotoAbrir, abrirEqDetalhe, eqVerLocalizacao, addEqManut, toggleEqManut, removeEqManut, eqManutFromRow,
-  switchEqView, renderEqPorObra, abrirEqObraDetalhe, eqRecolhaFeita,
+  switchEqView, renderEqPorObra, abrirEqObraDetalhe, eqRecolhaFeita, eqRetirarDaObra, eqColocarEmObra,
   renderEqManutBoard, abrirEqManutPicker, eqManutPickFiltra, eqTransfAbrir,
   sbLoadEquipamentos, sbFetchEquipamentoById, sbUpsertEquipamento, sbUpdateEquipamentoLocal,
   initEquipamentos, initQrRegistration, qrRegistarLeitura, submitQrRegistration,

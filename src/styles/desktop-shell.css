@@ -1480,3 +1480,8 @@ body.device-desktop:not(.enc-mode) #modal-eq-det .dr-h.tem-contador{padding-righ
 body.device-desktop:not(.enc-mode) #modal-eq-det .dr-h > #meqd-contador{position:absolute;right:28px;top:50%;transform:translateY(-50%);margin:0;display:flex;align-items:center;gap:14px;width:246px;box-sizing:border-box;padding:14px 18px;border-radius:20px;background:#fff;color:var(--d-brand,#173f9f)!important;border:0;box-shadow:0 10px 26px rgba(6,20,60,.22);font-size:13px!important}
 body.device-desktop:not(.enc-mode) #modal-eq-det .dr-h > #meqd-contador[hidden]{display:none}
 body.device-desktop:not(.enc-mode) #meqd-contador svg{flex:none;width:40px;height:40px;padding:9px;box-sizing:border-box;border-radius:14px;background:#eef3ff;color:var(--d-brand,#173f9f)}
+
+/* Equipamentos: filtro por situação (Ativos / Em obra / Em pausa / Arquivo) */
+body.device-desktop:not(.enc-mode) #admin-app .eq-est-badge.eq-sit-arq{background:#eceff4;color:#4a5263}
+body.device-desktop:not(.enc-mode) #admin-app #eq-view-lista #eq-chips-d{flex-wrap:wrap;row-gap:10px}
+body.device-desktop:not(.enc-mode) #admin-app #eq-chips-d .eq-sit-tg{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%}
