@@ -174,6 +174,7 @@ const _eqDesk = () => document.body.classList.contains('device-desktop') && !doc
 let _eqEstFiltro = 'todos';
 let _eqCatFiltro = 'todas';
 let _eqSitFiltro = 'ativos';   // 'ativos' (em obra + em pausa) | 'em_obra' | 'pausa' | 'arquivo'
+const _eqSitOk = eq => _eqSitFiltro==='ativos' ? eqSit(eq)!=='arquivo' : eqSit(eq)===_eqSitFiltro;
 let _eqVista = 'lista';   // 'lista' (por defeito) | 'cartoes'
 try{ if(localStorage.getItem('plandese_eq_vista')==='cartoes') _eqVista='cartoes'; }catch(e){}
 const _EQ_IC = {
@@ -205,7 +206,7 @@ function _eqRenderChipsDesk(){
   box.innerHTML = `<div class="eq-sit-tg" role="group" aria-label="Situação">${[['ativos','Ativos',EQUIPAMENTOS.length-nSit('arquivo')],['em_obra','Em obra',nSit('em_obra')],['pausa','Em pausa',nSit('pausa')],['arquivo','Arquivo',nSit('arquivo')]]
       .map(([k,l,v])=>`<button type="button" class="d-chip-f${_eqSitFiltro===k?' on':''}" data-eqs="${k}">${l}<b>${v}</b></button>`).join('')}</div>`
     + [['todas','Todas','Todas as categorias'],...Object.entries(EQ_CATS).map(([k,v])=>[k,_EQ_CAT_CURTO[k],v.label])]
-      .map(([k,l,t])=>`<button type="button" class="d-chip-f${_eqCatFiltro===k?' on':''}" data-eqc="${k}" title="${eqEsc(t)}">${l}${k==='todas'?'':`<b>${EQUIPAMENTOS.filter(e=>eqCatNorm(e.categoria)===k).length}</b>`}</button>`).join('')
+      .map(([k,l,t])=>`<button type="button" class="d-chip-f${_eqCatFiltro===k?' on':''}" data-eqc="${k}" title="${eqEsc(t)}">${l}${k==='todas'?'':`<b>${EQUIPAMENTOS.filter(e=>_eqSitOk(e)&&eqCatNorm(e.categoria)===k).length}</b>`}</button>`).join('')
     + `<div class="eq-vista-tg" role="group" aria-label="Vista">
         <button type="button" class="${_eqVista==='lista'?'on':''}" data-eqv="lista" title="Ver em lista"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Lista</span></button>
         <button type="button" class="${_eqVista==='cartoes'?'on':''}" data-eqv="cartoes" title="Ver em cartões"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Cartões</span></button>
@@ -749,9 +750,11 @@ function eqAluguerRender(id){
   const box=document.getElementById('meqd-aluguer'); if(!box) return;
   const rows=EQ_ALUGUERES[id]||[], hoje=_eqHoje();
   const atual=rows.find(r=>!r.recolhido_em);
+  // no Arquivo conta como devolvido mesmo sem períodos registados (ex.: arrastado para «Arquivo» na janela Transferir)
+  const arq=eqSit(EQUIPAMENTOS.find(e=>e.id===id))==='arquivo';
   let cls,tit,sub;
   if(atual&&atual.pedido_recolha_em){ cls='eq-alu-btn eq-alu-amarelo'; tit='Recolha pedida em '+_eqFd(atual.pedido_recolha_em); sub='Volta a clicar quando a recolha já tiver sido feita'; }
-  else if(!atual&&rows.length){ cls='eq-alu-btn eq-alu-vermelho'; tit='Equipamento já recolhido'+(rows[0].recolhido_em?' em '+_eqFd(rows[0].recolhido_em):'')+(eqSit(EQUIPAMENTOS.find(e=>e.id===id))==='arquivo'?' · Arquivo':''); sub='Clica se o equipamento for entregue de novo numa obra (escolhes a obra)'; }
+  else if(!atual&&(rows.length||arq)){ cls='eq-alu-btn eq-alu-vermelho'; tit=(rows.length?'Equipamento já recolhido'+(rows[0].recolhido_em?' em '+_eqFd(rows[0].recolhido_em):''):'Equipamento devolvido')+(arq?' · Arquivo':''); sub='Clica se o equipamento for entregue de novo numa obra (escolhes a obra)'; }
   else { cls='eq-alu-btn eq-alu-azul'; tit='Pedido de recolha'; sub='Clica para pedir ao fornecedor a recolha do equipamento'; }
   const linhas=rows.map(r=>{
     const fim=r.recolhido_em||hoje, dias=_eqDias(r.entrega_em,fim);
@@ -766,7 +769,7 @@ async function eqAluguerClick(id){
   const eq=EQUIPAMENTOS.find(e=>e.id===id); if(!eq) return;
   const rows=EQ_ALUGUERES[id]||[], hoje=_eqHoje(), atual=rows.find(r=>!r.recolhido_em);
   let r;
-  if(!atual&&rows.length){
+  if(!atual&&(rows.length||eqSit(eq)==='arquivo')){
     // entregue de novo: escolhe a obra; o servidor abre o novo período em obra
     eqColocarEmObra(id); return;
   }
@@ -984,7 +987,7 @@ function renderEqBusca(){
     if(hint) hint.style.display='none';
     _eqRenderChipsDesk();
     const lista = EQUIPAMENTOS.filter(eq =>
-      (_eqSitFiltro==='ativos' ? eqSit(eq)!=='arquivo' : eqSit(eq)===_eqSitFiltro) &&
+      _eqSitOk(eq) &&
       (_eqEstFiltro==='todos' || _eqGrupoEstado(eq.estado)===_eqEstFiltro) &&
       (_eqCatFiltro==='todas' || eqCatNorm(eq.categoria)===_eqCatFiltro) &&
       (!term || [eq.nome,eq.serie,eq.matricula,eq.codigo,eq.marcaModelo,eq.condutor,eq.fornecedor,eq.ultimoLocal].join(' ').toLowerCase().includes(term))
