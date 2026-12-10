@@ -9,7 +9,7 @@ import { coBalancoHtml, coBalancoCalc, splitProv, TIPOLOGIAS } from './co-balanc
 import { coRelatorioPdf } from './co-relatorio.js';
 import { coParseCustos, coPastaRaiz, coPastaObra, coLerObra, pastasSuportado } from './co-pastas.js';
 
-const CO = { loaded:false, extra:{}, mensal:[], sel:null, importObra:null, de:'', ate:'', simOn:false };
+const CO = { loaded:false, extra:{}, mensal:[], fat:[], sel:null, importObra:null, de:'', ate:'', simOn:false };
 const periodo = () => ({ de:CO.de, ate:CO.ate });
 // Fator aplicado aos custos importados do Excel (ex.: 0,5 quando o ficheiro vem com as linhas duplicadas)
 const fatorCustos = obra_id => { const f = +(CO.extra[obra_id]||{}).custos_fator; return f>0 ? f : 1; };
@@ -44,9 +44,35 @@ const simDe = r => (r && r.sim && typeof r.sim==='object') ? r.sim : {};
 const simTem = (o,m,k) => hasOwn(simDe(CO.mensal.find(r=>r.obra_id===o && r.mes===m)), k);
 const simN = ids => CO.mensal.reduce((n,r)=> (!ids || ids.has(r.obra_id)) ? n + CAMPOS.filter(([k])=>hasOwn(simDe(r),k)).length : n, 0);
 const simIds = obras => new Set(obras.map(x=>x.id));
-function mensalEf(){
-  if(!simN()) return CO.mensal;
-  return CO.mensal.map(r => { const sm = simDe(r); let c = null;
+// ── Faturas aprovadas pelos diretores de obra (co_custos_faturas) ──
+// Até ao mês de corte (co_obra.custos_excel_ate) os custos vêm só do Excel; depois desse mês somam-se as faturas.
+const CUSTOS = ['mo','eq','mat','geral','sub','outros'];
+const corteDe = id => (CO.extra[id]||{}).custos_excel_ate || '';
+const fatConta = f => { const c = corteDe(f.obra_id); return !c || f.mes > c; };
+const mesSeg = ym => { const [y,m] = ym.split('-').map(Number); return m===12 ? (y+1)+'-01' : y+'-'+String(m+1).padStart(2,'0'); };
+function mensalBase(){
+  const fat = CO.fat.filter(fatConta);
+  if(!fat.length) return CO.mensal;
+  const porChave = new Map(CO.mensal.map(r => [r.obra_id+'|'+r.mes, r]));
+  const novas = new Map();
+  fat.forEach(f => {
+    const k = f.obra_id+'|'+f.mes;
+    let r = novas.get(k);
+    if(!r){
+      const base = porChave.get(k);
+      r = base ? { ...base, _fat:{}, _fatN:0 } : { obra_id:f.obra_id, mes:f.mes, proveitos:0, mo:0, eq:0, mat:0, geral:0, sub:0, outros:0, sim:{}, _fat:{}, _fatN:0, _soFat:true };
+      novas.set(k, r);
+    }
+    r[f.tipologia] = Math.round(((+r[f.tipologia]||0) + (+f.valor||0))*100)/100;
+    r._fat[f.tipologia] = (r._fat[f.tipologia]||0) + (+f.valor||0);
+    r._fatN++;
+  });
+  return CO.mensal.map(r => novas.get(r.obra_id+'|'+r.mes) || r).concat([...novas.values()].filter(r => r._soFat)).sort((a,b)=>a.mes.localeCompare(b.mes));
+}
+function mensalEf(rows){
+  rows = rows || mensalBase();
+  if(!simN()) return rows;
+  return rows.map(r => { const sm = simDe(r); let c = null;
     CAMPOS.forEach(([k]) => { if(hasOwn(sm,k)){ c = c || { ...r }; c[k] = sm[k]; } });
     if(c && Object.keys(PROV).some(k=>hasOwn(sm,k))){
       const b = splitProv(r), cc = hasOwn(sm,'prov_contr') ? sm.prov_contr : b.c, kk = hasOwn(sm,'prov_compl') ? sm.prov_compl : b.k, rr = hasOwn(sm,'prov_rev') ? sm.prov_rev : b.r;
@@ -78,7 +104,7 @@ function coVistaToggle(){
   return `<span class="obr-seg" role="group" aria-label="Vista" style="margin-left:auto">${b('cartoes','Cartões')}${b('lista','Lista')}</span>`;
 }
 function coPeriodoBar(ids, comVista){
-  const ms = [...new Set(CO.mensal.filter(r=>ids.has(r.obra_id)).map(r=>r.mes))].sort();
+  const ms = [...new Set(mensalBase().filter(r=>ids.has(r.obra_id)).map(r=>r.mes))].sort();
   const opt = (sel, vazio) => `<option value="">${vazio}</option>` + ms.map(m=>`<option value="${m}"${m===sel?' selected':''}>${mesLong(m)}</option>`).join('');
   const per = ms.length<2 ? '' : `<span>${isMobile()?'De':'Analisar de'}</span><select onchange="coPeriodo('de',this.value)">${opt(CO.de,'início')}</select><span>até</span><select onchange="coPeriodo('ate',this.value)">${opt(CO.ate,'último mês')}</select>${(CO.de||CO.ate) && !isMobile()?`<button onclick="coPeriodo('reset')">Limpar</button>`:''}`;
   const oc = (comVista && nOff()) ? `<button type="button" class="${ocultarOff()?'on':''}" aria-pressed="${ocultarOff()}" onclick="coOcultarToggle()" title="Mostrar ou esconder as obras desativadas">${ocultarOff()?'Mostrar':'Ocultar'} desativadas (${nOff()})</button>` : '';
@@ -108,7 +134,14 @@ async function coLoad(){
   if(a.error || b.error){ console.warn('co_load', a.error||b.error); showToast('Erro ao carregar o Controlo de Obras'); return; }
   CO.extra = Object.fromEntries((a.data||[]).map(r=>[r.obra_id, r]));
   CO.mensal = b.data||[];
+  await coCarregarFaturas();
   CO.loaded = true;
+}
+
+async function coCarregarFaturas(){
+  const { data, error } = await sb.rpc('co_custos_faturas');
+  if(error){ console.warn('co_custos_faturas', error); CO.fat = []; return; }
+  CO.fat = (data||[]).map(f => ({ ...f, valor:+f.valor||0 }));
 }
 
 // ── Página ────────────────────────────────────────────────────────────
@@ -136,7 +169,7 @@ function coRenderList(){
     </button>`;
   const cards = vis.map(o => { const i = obras.indexOf(o);
     const c = coBalancoCalc([withExtra(o)], mensalEf(), periodo()), sp = split(o.nome);
-    return card(o.id, CORES[i%CORES.length], sp.cod||'Obra', sp.nome, c, CO.mensal.filter(r=>r.obra_id===o.id && noPeriodo(r)).length, simN(new Set([o.id])), true);
+    return card(o.id, CORES[i%CORES.length], sp.cod||'Obra', sp.nome, c, mensalBase().filter(r=>r.obra_id===o.id && noPeriodo(r)).length, simN(new Set([o.id])), true);
   }).join('');
   const ids = new Set(on.map(o=>o.id));
   if(coVista()==='lista'){
@@ -145,15 +178,15 @@ function coRenderList(){
       <td class="r">${meses||'—'}</td><td class="r">${meses?eur0(c.provTot):'—'}</td><td class="r">${meses?eur0(c.custosTot):'—'}</td>
       <td class="r ${meses?(c.saldo>=0?'pos':'neg'):''}"><b>${meses?eur0(c.saldo):'—'}</b></td>
       <td class="r">${meses&&c.margem!==null?`<span class="co-pill ${c.saldo>=0?'good':'bad'}">${c.saldo>=0?'▲':'▼'} ${pct(c.margem)}</span>`:'—'}</td><td class="r">${tot?'':sw(id)}</td></tr>`;
-    const nMeses = new Set(CO.mensal.filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes)).size;
+    const nMeses = new Set(mensalBase().filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes)).size;
     const corpo = lin('ALL','var(--gray-900)','TODAS',on.length+' obras em curso',total,nMeses,simN(simIds(on)),true) + vis.map(o => { const i = obras.indexOf(o);
       const c = coBalancoCalc([withExtra(o)], mensalEf(), periodo()), sp = split(o.nome);
-      return lin(o.id, CORES[i%CORES.length], sp.cod||'Obra', sp.nome, c, CO.mensal.filter(r=>r.obra_id===o.id && noPeriodo(r)).length, simN(new Set([o.id])), false);
+      return lin(o.id, CORES[i%CORES.length], sp.cod||'Obra', sp.nome, c, mensalBase().filter(r=>r.obra_id===o.id && noPeriodo(r)).length, simN(new Set([o.id])), false);
     }).join('');
     el.innerHTML = `${coPeriodoBar(ids, true)}<div class="co-tbl-wrap"><table class="co-tbl"><thead><tr><th>Empreitada</th><th class="r">Meses</th><th class="r">Proveitos</th><th class="r">Custos</th><th class="r">Saldo</th><th class="r">Margem</th><th class="r" title="Incluir na análise">Ativa</th></tr></thead><tbody>${corpo}</tbody></table></div>`;
     return;
   }
-  el.innerHTML = `${coPeriodoBar(ids, true)}<div class="co-list">${card('ALL','var(--gray-900)','TODAS AS EMPREITADAS',on.length+' obras em curso',total,new Set(CO.mensal.filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes)).size, simN(simIds(on))).replace('class="co-ob"','class="co-ob total"')}${cards}</div>`;
+  el.innerHTML = `${coPeriodoBar(ids, true)}<div class="co-list">${card('ALL','var(--gray-900)','TODAS AS EMPREITADAS',on.length+' obras em curso',total,new Set(mensalBase().filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes)).size, simN(simIds(on))).replace('class="co-ob"','class="co-ob total"')}${cards}</div>`;
 }
 
 async function coAtivar(id){
@@ -162,6 +195,36 @@ async function coAtivar(id){
   if(error){ console.warn('co_obra', error); showToast('Sem permissão ou erro ao guardar'); return; }
   CO.extra[id] = { ...(CO.extra[id]||{ obra_id:id }), desativada:!novo };
   coRenderList();
+}
+
+// Mês de corte: custos do Excel até este mês; faturas aprovadas a partir do seguinte
+function corteHtml(o, estilo){
+  const c = corteDe(o.id);
+  const tit = c ? `Até ${mesLong(c)} os custos vêm do Excel. A partir de ${mesLong(mesSeg(c))} entram as faturas aprovadas pelos diretores de obra.` : 'Sem custos do Excel: todas as faturas aprovadas desta obra entram nos custos.';
+  return `<label class="co-sede" ${estilo||''} title="${esc(tit)}">Custos do Excel até <input type="month" value="${esc(c)}" style="width:150px" onchange="coGuardarCorte('${o.id}',this)"></label>`;
+}
+async function coGuardarCorte(obra_id, inp){
+  const v = /^\d{4}-\d{2}$/.test(inp.value) ? inp.value : null;
+  const { error } = await sb.from('co_obra').upsert({ obra_id, custos_excel_ate:v, atualizado:new Date().toISOString() }, { onConflict:'obra_id' });
+  if(error){ console.warn('co_obra', error); showToast('Sem permissão ou erro ao guardar'); inp.value = corteDe(obra_id); return; }
+  CO.extra[obra_id] = { ...(CO.extra[obra_id]||{ obra_id }), custos_excel_ate:v };
+  showToast(v ? `Faturas aprovadas contam a partir de ${mesLong(mesSeg(v))}` : 'Todas as faturas aprovadas desta obra passam a contar');
+  coRenderDetail(true);
+}
+// Importou-se Excel até um mês mais à frente: o corte avança (esses meses passam a vir do Excel, sem duplicar as faturas)
+async function coAvancarCorte(obra_id, mes){
+  if(!mes || (corteDe(obra_id) && corteDe(obra_id) >= mes)) return;
+  const { error } = await sb.from('co_obra').upsert({ obra_id, custos_excel_ate:mes, atualizado:new Date().toISOString() }, { onConflict:'obra_id' });
+  if(error){ console.warn('co_obra corte', error); return; }
+  CO.extra[obra_id] = { ...(CO.extra[obra_id]||{ obra_id }), custos_excel_ate:mes };
+}
+function coFatResumo(id){
+  const c = corteDe(id), fs = CO.fat.filter(f => f.obra_id===id && fatConta(f));
+  const ign = CO.fat.filter(f => f.obra_id===id && !fatConta(f)).length;
+  if(!fs.length && !ign) return '';
+  const porMes = {}; fs.forEach(f => { porMes[f.mes] = (porMes[f.mes]||0) + f.valor; });
+  const lista = Object.keys(porMes).sort().map(m => `${mesLabel(m)} <b>${eur0(porMes[m])}</b>`).join(' · ');
+  return `<br><span style="color:var(--gray-700)">Faturas aprovadas somadas aos custos${c?` (a partir de ${mesLong(mesSeg(c))})`:''}: ${fs.length} — ${lista||'nenhuma'}</span>${ign?` <span title="Faturas com data até ao mês de corte: esses custos já vêm do Excel">· ${ign} anteriores ao corte não contam</span>`:''}`;
 }
 
 // Existências em obra: um valor único por empreitada (co_obra.existencias), abate aos custos.
@@ -184,7 +247,7 @@ function coRenderDetail(manterScroll){
   const obras = todas ? obrasAtivas() : obrasAtivas().filter(o=>o.id===CO.sel);
   const o = todas ? null : obras[0], sp = o ? split(o.nome) : null;
   const ids = new Set(obras.map(x=>x.id));
-  const meses = CO.mensal.filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes).sort();
+  const meses = mensalBase().filter(r=>ids.has(r.obra_id) && noPeriodo(r)).map(r=>r.mes).sort();
   const ate = meses.length ? mesLong(meses[meses.length-1]) : '—';
   const sedeVal = o ? (+(CO.extra[o.id]||{}).sede_pct||0) : 0;
   const cabMobile = `<div class="co-mb">
@@ -192,6 +255,7 @@ function coRenderDetail(manterScroll){
       <h2>${todas?'Balanço geral':esc(sp.nome)}</h2>
       <div class="co-mb-meta">Dados até <strong>${ate}</strong>${todas?' · '+obras.length+' empreitadas':(o.local?' · '+esc(o.local):'')}</div>
       ${o?`<div class="co-mb-sede" style="border-top:0;padding-top:0;margin-top:10px">${existHtml(o,'style="justify-content:flex-start"')}</div>`:''}
+      ${o?`<div class="co-mb-sede" style="border-top:0;padding-top:0;margin-top:10px">${corteHtml(o,'style="justify-content:flex-start"')}</div>`:''}
       ${o?`<div class="co-mb-sede"><label class="co-sede" style="justify-content:flex-start">Estrutura central <input type="text" inputmode="decimal" value="${sedeVal?String(sedeVal).replace('.',','):''}" placeholder="0" onchange="coGuardarSede('${o.id}',this)"> %</label><div class="co-sede-val" id="co-sede-val"></div></div>`:''}
     </div>`;
   if(isMobile()){
@@ -214,6 +278,7 @@ function coRenderDetail(manterScroll){
       </div>
       <div class="co-banner-r">
         ${o?`<div class="co-sede-wrap" style="margin:0 0 12px;text-align:right">${existHtml(o,'style="justify-content:flex-end"')}</div>`:''}
+        ${o?`<div class="co-sede-wrap" style="margin:0 0 12px;text-align:right">${corteHtml(o,'style="justify-content:flex-end"')}</div>`:''}
         ${o?`<div class="co-sede-wrap" style="margin:0;text-align:right"><label class="co-sede" style="justify-content:flex-end" title="Percentagem da faturação imputada como custo de estrutura central">Estrutura central <input type="text" inputmode="decimal" value="${(+(CO.extra[o.id]||{}).sede_pct||0)?String(+CO.extra[o.id].sede_pct).replace('.',','):''}" placeholder="0" onchange="coGuardarSede('${o.id}',this)"> %</label>
         <div class="co-sede-val" id="co-sede-val"></div></div>`:''}
         <div class="co-meta">Dados apurados até <strong>${ate}</strong><br>${todas?obras.length+' empreitadas em curso':(o.local?esc(o.local):'1 empreitada')}</div>
@@ -241,7 +306,7 @@ function coRenderAnalise(){
 function coRenderLancamentos(){
   const box = document.getElementById('co-lanc-box'); if(!box) return;
   const id = CO.sel;
-  const rows = mensalEf().filter(r=>r.obra_id===id).sort((a,b)=>a.mes.localeCompare(b.mes));
+  const rows = mensalEf(CO.mensal).filter(r=>r.obra_id===id).sort((a,b)=>a.mes.localeCompare(b.mes));
   const cab = CAMPOS.map(([,l])=>`<th>${l}</th>`).join('');
   const lin = rows.map(r=>`<tr><td>${mesLabel(r.mes)}</td>${CAMPOS.map(([k])=>`<td><input class="co-in${simTem(id,r.mes,k)?' sim':''}" inputmode="decimal" value="${valorReal(r,k)?String(valorReal(r,k)).replace('.',','):''}" placeholder="0" onchange="coGuardarCelula('${id}','${r.mes}','${k}',this)"></td>`).join('')}<td><button class="co-x" title="Apagar mês" onclick="coApagarMes('${id}','${r.mes}')">✕</button></td></tr>`).join('');
   const nSim = simN(new Set([id]));
@@ -251,7 +316,7 @@ function coRenderLancamentos(){
   box.innerHTML = `<div class="co-an-sec">Lançamentos mensais</div>
     <div class="co-panel"><div class="co-panel-bd">
       ${simBar}
-      <div style="font-size:12px;color:var(--gray-500);margin-bottom:10px">Os custos vêm do Excel importado; os proveitos (faturação do mês) lançam-se aqui. Todos os valores podem ser corrigidos à mão.</div>
+      <div style="font-size:12px;color:var(--gray-500);margin-bottom:10px">Os custos vêm do Excel importado; os proveitos (faturação do mês) lançam-se aqui. Todos os valores podem ser corrigidos à mão.${coFatResumo(id)}</div>
       <div style="overflow:auto"><table class="co-pivot co-lanc"><thead><tr><th>Mês</th>${cab}<th></th></tr></thead><tbody>${lin||'<tr><td colspan="11" style="text-align:center;color:var(--gray-400);padding:18px">Sem lançamentos.</td></tr>'}</tbody></table></div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="month" id="co-novo-mes" class="co-in" style="width:160px;text-align:left"><button class="btn btn-secondary btn-sm" onclick="coAdicionarMes('${id}')">+ Adicionar mês</button></div>
     </div></div>`;
@@ -388,21 +453,35 @@ async function coDetTipo(key){
       if(!data || data.length<1000) break;
     }
   }catch(e){ corpo(cab('')+`<div class="co-empty">Erro ao carregar o detalhe: ${esc(e.message||e)}</div>`); return; }
+  const fats = CO.fat.filter(f => ids.includes(f.obra_id) && f.tipologia===key && fatConta(f) && (!CO.de || f.mes>=CO.de) && (!CO.ate || f.mes<=CO.ate));
+  fats.forEach(f => rows.push({ obra_id:f.obra_id, mes:f.mes, fornecedor:f.fornecedor||'(sem fornecedor)', artigo:`Fatura ${f.numero||'s/ nº'} · ${f.data?f.data.split('-').reverse().join('/'):''}`, qtd:0, valor:f.valor, _fat:true, _orig:f.rubrica_origem }));
   if(!rows.length){ corpo(cab('')+`<div class="co-empty" style="padding:30px">Sem detalhe guardado para esta rubrica. Carregue em "Atualizar das pastas" para o importar.</div>`); return; }
   const porForn = {};
   rows.forEach(r => {
-    const f = (porForn[r.fornecedor||'(sem fornecedor)'] ||= { valor:0, arts:{} });
+    const f = (porForn[r.fornecedor||'(sem fornecedor)'] ||= { valor:0, arts:{}, fat:0, orig:'' });
     f.valor += +r.valor;
+    if(r._fat){ f.fat++; f.orig = r._orig; }
     const a = (f.arts[r.artigo||'(sem artigo)'] ||= { valor:0, qtd:0 });
     a.valor += +r.valor; a.qtd += +r.qtd;
   });
   const total = rows.reduce((s,r)=>s+(+r.valor),0);
   const nQ = v => new Intl.NumberFormat('pt-PT',{maximumFractionDigits:2}).format(v);
+  CO._rubForn = [];
+  const rubSel = (forn, f) => { if(!f.fat) return ''; const i = CO._rubForn.push(forn)-1;
+    return `<span class="co-sim-tag" style="background:#e8eefb;color:#173f9f" title="${f.fat} ${f.fat===1?'fatura aprovada':'faturas aprovadas'} no portal${f.orig==='nenhuma'?' · fornecedor sem histórico no Excel':f.orig==='manual'?' · rubrica escolhida à mão':' · rubrica aprendida com o Excel'}">${f.fat} fat.</span><select onclick="event.stopPropagation()" onchange="coRubricaForn(${i},this.value)" title="Mudar a rubrica deste fornecedor (fica memorizada)" style="font-size:12px;border:1px solid var(--gray-200);border-radius:99px;padding:2px 8px;background:#fff">${TIPOLOGIAS.filter(t=>CUSTOS.includes(t.key)).map(t=>`<option value="${t.key}"${t.key===key?' selected':''}>${esc(t.label)}</option>`).join('')}</select>`; };
   const lista = Object.entries(porForn).sort((a,b)=>b[1].valor-a[1].valor).map(([forn,f]) => `<details style="border-bottom:1px solid var(--gray-100)">
-    <summary style="display:flex;gap:12px;padding:7px 16px;cursor:pointer;align-items:center"><span style="flex:1;font-weight:600">${esc(forn)}</span><span style="color:var(--gray-400);font-size:12px;width:56px;text-align:right">${total?(f.valor/total*100).toFixed(1).replace('.',',')+'%':''}</span><b style="width:100px;text-align:right">${eur0(f.valor)}</b></summary>
+    <summary style="display:flex;gap:12px;padding:7px 16px;cursor:pointer;align-items:center"><span style="flex:1;font-weight:600">${esc(forn)}</span>${rubSel(forn,f)}<span style="color:var(--gray-400);font-size:12px;width:56px;text-align:right">${total?(f.valor/total*100).toFixed(1).replace('.',',')+'%':''}</span><b style="width:100px;text-align:right">${eur0(f.valor)}</b></summary>
     <div style="padding:0 16px 8px 32px">${Object.entries(f.arts).sort((a,b)=>b[1].valor-a[1].valor).map(([art,a]) => `<div style="display:flex;gap:12px;font-size:12.5px;padding:3px 0;color:var(--gray-700)"><span style="flex:1">${esc(art)}</span><span style="color:var(--gray-400);width:90px;text-align:right">${a.qtd?nQ(a.qtd)+' un.':''}</span><span style="width:100px;text-align:right">${eur0(a.valor)}</span></div>`).join('')}</div>
   </details>`).join('');
-  corpo(cab(`${Object.keys(porForn).length} fornecedores · clique num fornecedor para ver os artigos`) + lista);
+  corpo(cab(`${Object.keys(porForn).length} fornecedores · clique num fornecedor para ver os artigos${fats.length?` · inclui ${fats.length} ${fats.length===1?'fatura aprovada':'faturas aprovadas'} (a rubrica de cada fornecedor pode ser mudada)`:''}`) + lista);
+}
+async function coRubricaForn(i, tip){
+  const forn = (CO._rubForn||[])[i]; if(!forn) return;
+  const { error } = await sb.rpc('co_definir_rubrica', { p_fornecedor:forn, p_tipologia:tip });
+  if(error){ console.warn('co_definir_rubrica', error); showToast('Sem permissão ou erro ao guardar a rubrica'); return; }
+  await coCarregarFaturas();
+  showToast(`${forn}: faturas passam para ${(TIPOLOGIAS.find(t=>t.key===tip)||{}).label||tip}`);
+  coRenderDetail(true);
 }
 
 // ── Atualizar a partir das pastas (Dropbox) ──────────────────────────
@@ -472,6 +551,8 @@ async function coAtualizar(escolher, so){
       else if(payload.length){
         if(!await coUpsert(payload)){ linhas.push(`<b>${esc(sp.cod)}</b> — erro ao guardar`); continue; }
         payload.forEach(p => coAplicarLocal(o.id, p.mes, p));
+        const mc = Object.keys(r.custos ? r.custos.agg : {}).sort().pop();
+        if(mc) await coAvancarCorte(o.id, mc);
       }
       if(r.custos && r.custos.det && r.custos.det.length) await coGuardarDetalhe(o.id, r.custos.det);
       linhas.push(`<b>${esc(sp.cod)}</b> — ${partes.join(', ')}${r.ficheiros.length?` <span style="color:var(--gray-400)">(${r.ficheiros.map(esc).join(' · ')})</span>`:''}${r.avisos.map(a=>`<br><span style="color:var(--red)">⚠ ${esc(a)}</span>`).join('')}`);
@@ -507,6 +588,7 @@ Atenção: os valores do Excel são multiplicados por ${String(fator).replace('.
       });
       if(!await coUpsert(payload)) return;
       payload.forEach(p => coAplicarLocal(obra_id, p.mes, p));
+      await coAvancarCorte(obra_id, ms[ms.length-1]);
       coRenderDetail();
       showToast(`${ms.length} meses de custos importados`);
     }catch(err){ console.error('coFicheiro', err); showToast('Erro ao processar o ficheiro: '+err.message); }
@@ -516,5 +598,5 @@ Atenção: os valores do Excel são multiplicados por ${String(fator).replace('.
 
 export {
   renderControloObras, coAbrir, coVoltar, coEditar, coGuardarObra, coImportar, coFicheiro, coPeriodo, coAtivar, coOcultarToggle, coGuardarSede, coGuardarExist, coRelatorio, coAtualizar, coSimToggle, coSimApagar,
-  coGuardarCelula, coAdicionarMes, coApagarMes, coVista, coDetTipo,
+  coGuardarCelula, coAdicionarMes, coApagarMes, coVista, coDetTipo, coGuardarCorte, coRubricaForn,
 };

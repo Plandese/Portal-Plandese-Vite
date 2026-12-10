@@ -70,7 +70,7 @@ import { loadEmpresasMOA, loadColaboradoresMOA, removeColabMOA, moaTrabEditar, m
 import { mOnGoTo, mShellReset, mSyncBell } from './modules/m-shell.js';
 import './modules/enc-shell.js';
 import { dOnGoTo } from './modules/d-shell.js';
-import { renderControloObras, coAbrir, coVoltar, coEditar, coGuardarObra, coImportar, coFicheiro, coPeriodo, coAtivar, coOcultarToggle, coGuardarSede, coGuardarExist, coRelatorio, coAtualizar, coSimToggle, coSimApagar, coVista, coGuardarCelula, coAdicionarMes, coApagarMes, coDetTipo } from './modules/controlo-obras.js';
+import { renderControloObras, coAbrir, coVoltar, coEditar, coGuardarObra, coImportar, coFicheiro, coPeriodo, coAtivar, coOcultarToggle, coGuardarSede, coGuardarExist, coRelatorio, coAtualizar, coSimToggle, coSimApagar, coVista, coGuardarCelula, coAdicionarMes, coApagarMes, coDetTipo, coGuardarCorte, coRubricaForn } from './modules/controlo-obras.js';
 
 // Admin/Painel
 import { renderPainel, abrirEstadoObra, fecharGavetaObra, abrirObraNoControlo, painelMudarSemana, painelSetObra, renderFechoMes, abrirFechoMes, exportFechoMes } from './modules/admin.js';
@@ -304,7 +304,7 @@ Object.assign(window, {
   // Controlo de Obras
   mShellReset, mSyncBell,
   coAbrir, coVoltar, coEditar, coGuardarObra, coImportar, coFicheiro, coPeriodo, coAtivar, coOcultarToggle, coGuardarSede, coGuardarExist, coRelatorio, coAtualizar, coSimToggle, coSimApagar, coVista,
-  coGuardarCelula, coAdicionarMes, coApagarMes, coDetTipo,
+  coGuardarCelula, coAdicionarMes, coApagarMes, coDetTipo, coGuardarCorte, coRubricaForn,
   exportSemanaExcel,
 
   // Notificações
