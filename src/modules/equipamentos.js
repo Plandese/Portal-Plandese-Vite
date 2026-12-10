@@ -214,9 +214,7 @@ function _eqRenderChipsDesk(){
 }
 function _eqRowDesk(eq){
   const fd = iso => iso ? iso.slice(0,10).split('-').reverse().join('/') : '—';
-  const ms = EQ_MANUT.filter(m=>m.equipId===eq.id && m.data);
-  const feitas = ms.filter(m=>m.estado!=='pendente').map(m=>m.data).sort();
-  const pend = ms.filter(m=>m.estado==='pendente').map(m=>m.data).sort();
+  const pend = EQ_MANUT.filter(m=>m.equipId===eq.id && m.data && m.estado==='pendente').map(m=>m.data).sort();
   const quando = eq.ultimoRegisto ? eqTimeAgo(new Date(eq.ultimoRegisto)) : '';
   const ident = [eq.codigo, eq.matricula].filter(Boolean).map(eqEsc).join(' · ') || '—';
   return `<tr onclick="abrirEqDetalhe('${eq.id}')">
@@ -226,24 +224,29 @@ function _eqRowDesk(eq){
     <td>${eqPropBadge(eq)}</td>
     <td>${eqEstadoBadge(eq.estado)}</td>
     <td>${eqSit(eq)==='em_obra'?eqEsc(eqObraNome(eq)||'—'):eqSitBadge(eq)}${quando?` <small class="eq-t-quando">${eqEsc(quando)}</small>`:''}</td>
-    <td>${fd(feitas[feitas.length-1])}</td><td>${fd(pend[0])}</td></tr>`;
+    <td>${fd(pend[0])}</td><td>${_eqDataPrazo(eq.ipoValidade)}</td></tr>`;
+}
+// Data com cor pelo prazo: vermelho se já passou, âmbar se faltam ≤ 30 dias
+function _eqDataPrazo(iso){
+  if(!iso) return '—';
+  const dias = Math.ceil((new Date(iso.slice(0,10)+'T00:00:00') - new Date().setHours(0,0,0,0))/86400000);
+  const cor = dias<0?'#b3261e':dias<=30?'#92400e':'';
+  return cor ? `<b style="color:${cor}" title="${dias<0?'Caducada há '+(-dias)+' dias':'Faltam '+dias+' dias'}">${eqDatePT(iso.slice(0,10))}</b>` : eqDatePT(iso.slice(0,10));
 }
 function _eqTabelaDesk(lista){
-  return `<div class="eq-tbl-wrap"><table class="eq-tbl"><thead><tr><th>Equipamento</th><th>Categoria</th><th>Código / Matrícula</th><th>Propriedade</th><th>Estado</th><th>Obra / Centro de custo</th><th>Últ. manutenção</th><th>Próxima</th></tr></thead><tbody>${lista.map(_eqRowDesk).join('')}</tbody></table></div>`;
+  return `<div class="eq-tbl-wrap"><table class="eq-tbl"><thead><tr><th>Equipamento</th><th>Categoria</th><th>Código / Matrícula</th><th>Propriedade</th><th>Estado</th><th>Obra / Centro de custo</th><th>Próx. manutenção</th><th>Próx. inspeção</th></tr></thead><tbody>${lista.map(_eqRowDesk).join('')}</tbody></table></div>`;
 }
 function _eqCardDesk(eq){
   const ult = eqLocalTxt(eq);
   const sub = [eq.codigo, eq.matricula].filter(Boolean).map(eqEsc).join(' · ');
   const quando = eq.ultimoRegisto ? eqTimeAgo(new Date(eq.ultimoRegisto)) : '';
   const fd = iso => iso ? iso.slice(0,10).split('-').reverse().join('/') : '—';
-  const ms = EQ_MANUT.filter(m=>m.equipId===eq.id && m.data);
-  const feitas = ms.filter(m=>m.estado!=='pendente').map(m=>m.data).sort();
-  const pend = ms.filter(m=>m.estado==='pendente').map(m=>m.data).sort();
+  const pend = EQ_MANUT.filter(m=>m.equipId===eq.id && m.data && m.estado==='pendente').map(m=>m.data).sort();
   return `<div class="d-card eq-d-card" onclick="abrirEqDetalhe('${eq.id}')">
     <div class="d-card-top eq-d-top"><span class="d-ic">${_EQ_IC[eqCatNorm(eq.categoria)]}</span>
       <div class="d-card-tt"><b title="${eqEsc(eq.nome)}">${eqEsc(eq.nome)}</b><small>${sub||eqEsc(EQ_CATS[eqCatNorm(eq.categoria)].label)}</small></div>${eqEstadoBadge(eq.estado)}</div>
     <div class="eq-d-loc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg><span>${eqEsc(ult)}</span>${quando?`<small>${quando}</small>`:''}</div>
-    <div class="d-card-kv"><div>Última manutenção<b>${fd(feitas[feitas.length-1])}</b></div><div>Próxima<b>${fd(pend[0])}</b></div></div>
+    <div class="d-card-kv"><div>Próx. manutenção<b>${fd(pend[0])}</b></div><div>Próx. inspeção<b>${_eqDataPrazo(eq.ipoValidade)}</b></div></div>
   </div>`;
 }
 document.addEventListener('click', ev => {
