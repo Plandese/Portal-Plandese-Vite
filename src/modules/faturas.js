@@ -747,6 +747,12 @@ async function carregarFaturas(){
     if(data){
       // Mantém o id local de cada fatura entre recargas: se o modal estiver aberto, o botão Apagar/Guardar continua a encontrá-la
       const idPorDb = new Map(FATURAS.filter(x => x._dbId).map(x => [x._dbId, x.id]));
+      // faturas antigas (fora das 500 mais recentes) abertas a partir da Tesouraria/Aprovação: lê-as de novo para não se perderem
+      const lidas = new Set(data.map(r => r.id)), extra = [..._fatExtra].filter(id => !lidas.has(id));
+      if(extra.length){
+        const { data: dx } = await sb.from('faturas').select('*').in('id', extra);
+        if(dx) data.push(...dx);
+      }
       FATURAS = data.map(r => { const f = _rowToFat(r); if(idPorDb.has(f._dbId)) f.id = idPorDb.get(f._dbId); return f; });
       renderFaturas(); atualizaKPIs();
       verificarFicheirosDropbox();
@@ -797,9 +803,17 @@ function atualizaArtigosModal(f){
   el.textContent = r.n ? `${r.n} linha${r.n!==1?'s':''}${r.pend ? ' · ' + r.pend + ' por associar' : ' · todas associadas'}` : 'sem linhas lidas';
 }
 
+const _fatExtra = new Set();   // _dbId de faturas antigas carregadas à parte (a lista principal só traz as 500 mais recentes)
 async function abrirFaturaPorDbId(dbId){
   let f = FATURAS.find(x => x._dbId === dbId);
   if(!f){ await carregarFaturas(); f = FATURAS.find(x => x._dbId === dbId); }
+  if(!f){
+    // fatura mais antiga do que as carregadas: vai buscá-la diretamente
+    try{
+      const { data } = await sb.from('faturas').select('*').eq('id', dbId).maybeSingle();
+      if(data){ f = _rowToFat(data); FATURAS.push(f); _fatExtra.add(dbId); }
+    } catch(e){ console.warn('abrirFaturaPorDbId:', e); }
+  }
   if(!f){ showToast('Fatura não encontrada'); return; }
   try{
     const { data } = await sb.from('faturas').select('status,paga_na_origem,pago_por,pago_em').eq('id', dbId).maybeSingle();
