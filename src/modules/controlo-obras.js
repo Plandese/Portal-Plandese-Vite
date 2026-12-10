@@ -201,7 +201,7 @@ async function coAtivar(id){
 function corteHtml(o, estilo){
   const c = corteDe(o.id);
   const tit = c ? `Até ${mesLong(c)} os custos vêm do Excel. A partir de ${mesLong(mesSeg(c))} entram as faturas aprovadas pelos diretores de obra.` : 'Sem custos do Excel: todas as faturas aprovadas desta obra entram nos custos.';
-  return `<label class="co-sede" ${estilo||''} title="${esc(tit)}">Custos do Excel até <input type="month" value="${esc(c)}" style="width:150px" onchange="coGuardarCorte('${o.id}',this)"></label>`;
+  return `<label class="co-sede" ${estilo||''} title="${esc(tit)}">Custos do Excel até <input type="month" value="${esc(c)}" style="width:185px;text-align:left" onchange="coGuardarCorte('${o.id}',this)"></label>`;
 }
 async function coGuardarCorte(obra_id, inp){
   const v = /^\d{4}-\d{2}$/.test(inp.value) ? inp.value : null;
