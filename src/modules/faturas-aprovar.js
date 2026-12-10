@@ -5,7 +5,7 @@
 //  Faturas pagas antes da aprovação (a Tesouraria teve de as pagar) ficam aqui com a nota «Já paga».
 // ═══════════════════════════════════════════════════════════════════
 import { S } from '../state.js';
-import { sb } from '../supabase.js';
+import { sb, sbTodas } from '../supabase.js';
 import { fmtPT } from '../utils/helpers.js';
 import { abrirFaturaPorDbId, carregarPastasFaturas, carregarAprovadoresFaturas, ehAprovadorFaturas, marcarPagaPorAprovar, podePagarFaturas, notaPagaPorAprovar } from './faturas.js';
 
@@ -50,12 +50,12 @@ function diretoresDaObra(nome) {
 
 async function carregar() {
   await carregarAprovadoresFaturas();
-  const { data, error } = await sb.from('faturas')
+  const { data, error } = await sbTodas(() => sb.from('faturas')
     .select('id,fornecedor,numero,total,data,data_pag,status,centro_custo,guia_estado,paga_na_origem,pago_por,pago_em')
     .eq('status', 'aguarda_diretor')
     .eq('teste', false)
     .order('data_pag', { ascending: true, nullsFirst: false })
-    .limit(2000);
+    .order('id'));
   if (error) throw error;
   _podePagar = await podePagarFaturas();
   const vis = obrasVisiveis();

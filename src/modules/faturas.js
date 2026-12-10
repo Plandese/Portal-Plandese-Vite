@@ -4,7 +4,7 @@
 import { S, R } from '../state.js';
 import { fmt, fmtPT } from '../utils/helpers.js';
 import { showToast, flashAlert, closeModal } from './navigation.js';
-import { sb } from '../supabase.js';
+import { sb, sbTodas } from '../supabase.js';
 import { conferenciaFatura } from './guias-escritorio.js';
 import { normalizarLinhas, associarAuto, perguntarArtigos, resumoArtigos } from './faturas-artigos.js';
 import { dropboxUpload, dropboxFatPath, dropboxIsConnected, dropboxGetSharedLink, dropboxMoveFile, dropboxListFolder, dropboxListAll, dropboxDownload, dropboxUploadTeam, dropboxDeleteTeam, dropboxMoveTeam, dropboxLinkTeam } from './dropbox.js';
@@ -741,8 +741,9 @@ function _rowToFat(r){
 async function carregarFaturas(){
   carregarAprovadoresFaturas();
   try{
-    const { data, error } = await sb.from('faturas')
-      .select('*').eq('teste', false).order('criado_em', { ascending: false }).limit(500);
+    // todas as faturas (sem limite), lidas por páginas
+    const { data, error } = await sbTodas(() => sb.from('faturas')
+      .select('*').eq('teste', false).order('criado_em', { ascending: false }).order('id', { ascending: false }));
     if(error) throw error;
     if(data){
       // Mantém o id local de cada fatura entre recargas: se o modal estiver aberto, o botão Apagar/Guardar continua a encontrá-la
@@ -1522,9 +1523,9 @@ async function sincronizarLancadas(){
     catch(e){ if(/not_found/.test(String(e.message))){ showToast('Pasta «' + raiz + '» não encontrada na Dropbox'); return; } throw e; }
     if(!ficheiros.length){ showToast('A pasta «' + raiz + '» não tem ficheiros'); return; }
 
-    const { data: rows, error } = await sb.from('faturas')
+    const { data: rows, error } = await sbTodas(() => sb.from('faturas')
       .select('id,fornecedor,nif,dropbox_path,centralgest_lancada')
-      .in('status', ['aprovada','validada','paga']).not('dropbox_path','is',null).limit(5000);
+      .in('status', ['aprovada','validada','paga']).not('dropbox_path','is',null).order('id'));
     if(error) throw error;
     const base = p => _norm(String(p).split('/').pop());
     const porNome = new Map();   // nome do ficheiro → faturas
@@ -1597,8 +1598,8 @@ async function verificarLancadas(){
   const base = p => nfc(String(p).split('/').pop());
   try{
     showToast('A verificar as faturas lançadas…');
-    const { data: rows, error } = await sb.from('faturas')
-      .select('id,fornecedor,numero,dropbox_path').eq('centralgest_lancada', true).limit(5000);
+    const { data: rows, error } = await sbTodas(() => sb.from('faturas')
+      .select('id,fornecedor,numero,dropbox_path').eq('centralgest_lancada', true).order('id'));
     if(error) throw error;
     let ficheiros;
     try{ ficheiros = (await dropboxListAll(raiz, true)).filter(e => e['.tag'] === 'file'); }

@@ -5,7 +5,7 @@
 //  as propostas ficam a amarelo. Só o administrador marca como paga (em lote).
 // ═══════════════════════════════════════════════════════════════════
 import { S } from '../state.js';
-import { sb } from '../supabase.js';
+import { sb, sbTodas } from '../supabase.js';
 import { fmtPT } from '../utils/helpers.js';
 import { abrirFaturaPorDbId, faturaSemFicheiro, moverFaturaLancada, sincronizarLancadas, verificarLancadas } from './faturas.js';
 import { dropboxDownload } from './dropbox.js';
@@ -37,12 +37,12 @@ const porPagar = r => POR_PAGAR.includes(r.status);
 const proposta = r => porPagar(r) && !!r.proposta_por;
 
 async function carregar() {
-  const { data, error } = await sb.from('faturas')
+  const { data, error } = await sbTodas(() => sb.from('faturas')
     .select('id,centralgest_lancada,centralgest_por,centralgest_em,dropbox_path,fornecedor,nif,numero,total,data,data_pag,tipo_pagamento,status,centro_custo,proposta_por,proposta_em,pago_por,pago_em')
     .in('status', APROVADAS)
     .eq('teste', false)
     .order('data_pag', { ascending: true, nullsFirst: false })
-    .limit(2000);
+    .order('id'));
   if (error) throw error;
   // as faturas da Estrutura Central (CC O099) têm o seu próprio sub-módulo e não entram na Tesouraria
   _rows = (data || []).filter(r => !/^O099\b/i.test(String(r.centro_custo || '').trim()));

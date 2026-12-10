@@ -6,7 +6,7 @@
 //  Nada aqui mexe na Dropbox: marcar como lançada só grava a marca na base de dados.
 // ═══════════════════════════════════════════════════════════════════
 import { S } from '../state.js';
-import { sb } from '../supabase.js';
+import { sb, sbTodas } from '../supabase.js';
 import { fmtPT } from '../utils/helpers.js';
 import { abrirFaturaPorDbId } from './faturas.js';
 
@@ -45,12 +45,12 @@ const grupoDe = {
 };
 
 async function carregar() {
-  const { data, error } = await sb.from('faturas')
+  const { data, error } = await sbTodas(() => sb.from('faturas')
     .select('id,fornecedor,nif,numero,total,data,data_pag,tipo_pagamento,status,centro_custo,centralgest_lancada,centralgest_por,centralgest_em')
     .ilike('centro_custo', 'O099%')
     .eq('teste', false)
     .order('data', { ascending: false, nullsFirst: false })
-    .limit(2000);
+    .order('id'));
   if (error) throw error;
   _rows = data || [];
   const validos = new Set(_rows.map(r => r.id));
