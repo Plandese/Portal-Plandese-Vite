@@ -109,6 +109,7 @@ function eqFromRow(row){
     condutor:row.condutor||'', kmsHoras:row.kms_horas==null?'':row.kms_horas,
     seguroValidade:row.seguro_validade||'', ipoValidade:row.ipo_validade||'',
     ...('ultima_inspecao' in row ? {ultimaInspecao:row.ultima_inspecao||''} : {}),
+    ...('ultima_manutencao' in row ? {ultimaManutencao:row.ultima_manutencao||''} : {}),
     fornecedor:row.fornecedor||'', dataAquisicao:row.data_aquisicao||'',
     valorAquisicao:row.valor_aquisicao==null?'':row.valor_aquisicao, garantiaAte:row.garantia_ate||''
   };
@@ -134,7 +135,8 @@ function eqToRowTudo(eq){
     fornecedor:eq.fornecedor||null, data_aquisicao:eq.dataAquisicao||null,
     valor_aquisicao:eqNum(eq.valorAquisicao), garantia_ate:eq.garantiaAte||null,
     atualizado_em:new Date().toISOString(),
-    ...(eq.ultimaInspecao!==undefined?{ultima_inspecao:eq.ultimaInspecao||null}:{})
+    ...(eq.ultimaInspecao!==undefined?{ultima_inspecao:eq.ultimaInspecao||null}:{}),
+    ...(eq.ultimaManutencao!==undefined?{ultima_manutencao:eq.ultimaManutencao||null}:{})
   };
 }
 function eqManutFromRow(row){
@@ -1099,7 +1101,7 @@ function openEqModal(eq=null){
   eqSet('meq-codigo',d.codigo); eqSet('meq-matricula',d.matricula); eqSet('meq-marca',d.marcaModelo);
   eqSet('meq-ano',d.ano); eqSet('meq-comb',d.combustivel); eqSet('meq-condutor',d.condutor); eqSet('meq-kms',d.kmsHoras);
   eqSet('meq-seguro',d.seguroValidade); eqSet('meq-ipo',d.ipoValidade);
-  eqSet('meq-ult-insp',d.ultimaInspecao); eqSet('meq-ult-manut',eq?_eqUltManutTxt(eq.id):'');
+  eqSet('meq-ult-insp',d.ultimaInspecao); _eqUltManutPreencher(eq);
   eqSet('meq-forn',d.fornecedor); eqSet('meq-aquis',d.dataAquisicao);
   eqSet('meq-valor',d.valorAquisicao); eqSet('meq-garantia',d.garantiaAte);
   eqPreencherObras(d);
@@ -1149,10 +1151,17 @@ function _eqUltManut(id){
   const q=m=>(m.resolvidaEm||m.data||'').slice(0,10);
   return EQ_MANUT.filter(m=>m.equipId===id && m.estado==='resolvida' && q(m)).sort((a,b)=>q(b).localeCompare(q(a)))[0]||null;
 }
-function _eqUltManutTxt(id){
-  const m=_eqUltManut(id); if(!m) return 'Sem manutenções registadas';
-  return eqDatePT((m.resolvidaEm||m.data).slice(0,10))+(m.descricao?' · '+m.descricao:'');
+// Campo «Última manutenção» da ficha: a data escrita à mão ou a do último registo resolvido, a mais recente
+function _eqUltManutPreencher(eq){
+  const m=eq?_eqUltManut(eq.id):null, dReg=m?(m.resolvidaEm||m.data).slice(0,10):'', dMan=(eq&&eq.ultimaManutencao)||'';
+  eqSet('meq-ult-manut', dReg>dMan ? dReg : dMan);
+  const info=document.getElementById('meq-ult-manut-info'); if(!info) return;
+  const porReg = m && dReg>=dMan;
+  info.textContent = porReg ? 'Do registo: '+(m.descricao||'manutenção resolvida') : '';
+  info.style.display = porReg ? '' : 'none';
 }
+// mudou a data à mão: a nota «Do registo» deixa de se aplicar
+document.addEventListener('input',e=>{ if(e.target.id==='meq-ult-manut'){ const i=document.getElementById('meq-ult-manut-info'); if(i) i.style.display='none'; } });
 function editEquipamento(id){ const eq=EQUIPAMENTOS.find(e=>e.id===id); if(eq) openEqModal(eq); }
 function saveEquipamento(){
   const nome=document.getElementById('meq-nome').value.trim();
@@ -1167,7 +1176,7 @@ function saveEquipamento(){
     propriedade: g('meq-prop')||'propria', estado: g('meq-estado')||'operacional',
     codigo:      g('meq-codigo'), matricula: g('meq-matricula').toUpperCase(), marcaModelo: g('meq-marca'),
     ano:         g('meq-ano'), combustivel: g('meq-comb'), condutor: g('meq-condutor'), kmsHoras: g('meq-kms'),
-    seguroValidade: g('meq-seguro'), ipoValidade: g('meq-ipo'), ultimaInspecao: g('meq-ult-insp'),
+    seguroValidade: g('meq-seguro'), ipoValidade: g('meq-ipo'), ultimaInspecao: g('meq-ult-insp'), ultimaManutencao: g('meq-ult-manut'),
     fornecedor:  g('meq-forn'), dataAquisicao: g('meq-aquis'),
     valorAquisicao: g('meq-valor'), garantiaAte: g('meq-garantia'),
     criadoEm:    ex?ex.criadoEm:new Date().toISOString(),
@@ -1288,7 +1297,7 @@ function exportEquipamentosXLSX(){
     'Estado':(EQ_ESTADOS[eq.estado]||EQ_ESTADOS.operacional).label,
     'Matrícula':eq.matricula||'','Marca/modelo':eq.marcaModelo||'','Nº Série':eq.serie||'',
     'Ano':eq.ano||'','Combustível':eq.combustivel||'','Condutor/responsável':eq.condutor||'','Kms/horas':eq.kmsHoras||'',
-    'Seguro até':eqDatePT(eq.seguroValidade),'IPO até':eqDatePT(eq.ipoValidade),'Última inspeção':eqDatePT(eq.ultimaInspecao),
+    'Seguro até':eqDatePT(eq.seguroValidade),'IPO até':eqDatePT(eq.ipoValidade),'Última manutenção':eqDatePT(eq.ultimaManutencao),'Última inspeção':eqDatePT(eq.ultimaInspecao),
     'Fornecedor':eq.fornecedor||'','Data aquisição':eqDatePT(eq.dataAquisicao),
     'Valor aquisição (€)':eq.valorAquisicao||'','Garantia até':eqDatePT(eq.garantiaAte),
     'Manutenções pendentes':eqPendentes(eq.id).map(m=>m.descricao).join('; '),
