@@ -92,6 +92,28 @@ export function eqAlertasAbrir(eq, onGuardar) {
   el.addEventListener('click', _clique);
   document.body.appendChild(el);
   _desenhar();
+  _contador(eq);
+}
+
+// Km/horas atuais: o maior entre o valor guardado e o último contador registado num abastecimento.
+// Sem registos, o campo fica para escrever à mão.
+async function _contador(eq) {
+  const ctx = _ctx, nota = () => document.getElementById('eqa-km-nota');
+  try {
+    const { data, error } = await sb.from('registos_combustivel')
+      .select('contador_valor,data').eq('equipamento_id', eq.id).not('contador_valor', 'is', null).neq('aprovacao', 'rejeitado')
+      .order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1);
+    if (error) throw error;
+    if (_ctx !== ctx || !nota()) return;
+    const reg = data && data[0], un = unidade(eq), inp = document.getElementById('eqa-km');
+    if (!reg) { nota().textContent = 'Sem registos de ' + (un === 'km' ? 'km' : 'horas') + ' nos abastecimentos · escreva à mão'; return; }
+    const v = Number(reg.contador_valor), atual = num(inp.value);
+    nota().textContent = `Último abastecimento: ${fmtN(v)} ${un} a ${dataPT(reg.data)}`;
+    if (atual == null || (v > atual && inp.value === String(eq.kmsHoras ?? ''))) {
+      inp.value = v; inp.classList.add('auto');
+      _preview();
+    }
+  } catch (e) { console.warn('eqAlertas contador:', e); }
 }
 export function eqAlertasFechar() { document.getElementById('modal-eq-alertas')?.remove(); _ctx = null; }
 
@@ -119,7 +141,7 @@ function _desenhar() {
         <div class="eqa-h">${svg(ICO.rev)}<div class="eqa-ht"><b>Revisão</b><span>Por ${un === 'km' ? 'quilómetros' : 'horas'} e por data, o que chegar primeiro</span></div><span id="eqa-rev-pil"></span></div>
         <div class="eqa-res" id="eqa-res"></div>
         <div class="eqa-grid">
-          ${campo('eqa-km', U + ' atuais', eq.kmsHoras)}
+          <div class="eqa-fw">${campo('eqa-km', U + ' atuais', eq.kmsHoras, 'number', 'placeholder="Escreva os ' + (un === 'km' ? 'km' : 'horas') + ' atuais"')}<small id="eqa-km-nota" class="eqa-nota">A procurar o último registo…</small></div>
           ${campo('eqa-int-km', `Intervalo (${un})`, eq.revIntervaloKm, 'number', `placeholder="${un === 'km' ? 'ex.: 20000' : 'ex.: 500'}"`)}
           ${campo('eqa-int-m', 'Intervalo (meses)', eq.revIntervaloMeses, 'number', 'placeholder="ex.: 12"')}
           ${campo('eqa-aviso', `Avisar quando faltarem (${un})`, eq.revAvisoKm, 'number', `placeholder="${fmtN(r.aviso).replace(/\s/g, '')}"`)}
@@ -167,8 +189,9 @@ function _ler() {
 }
 
 // Atualiza o resumo e as pílulas enquanto se escreve
-function _preview() {
+function _preview(ev) {
   if (!_ctx) return;
+  if (ev?.target?.id === 'eqa-km') ev.target.classList.remove('auto');
   const f = { ..._ctx.eq, ..._ler() }, r = eqRevisao(f), un = r.un;
   const pk = document.getElementById('eqa-prox-km'), pd = document.getElementById('eqa-prox-data');
   const kmCalc = num(f.revUltimaKm) != null && num(f.revIntervaloKm) ? num(f.revUltimaKm) + num(f.revIntervaloKm) : null;

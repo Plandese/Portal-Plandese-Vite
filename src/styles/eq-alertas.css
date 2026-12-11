@@ -55,3 +55,6 @@
 .eqa-curta.warn{color:#92400e}.eqa-curta.bad{color:#b3261e}
 .eqa-dot{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:99px;font-size:11px;font-weight:800}
 .eqa-dot.warn{background:#fef3c7;color:#b45309}.eqa-dot.bad{background:#fee2e2;color:#b91c1c}.eqa-dot.ok{background:#dcfce7;color:#15803d}
+.eqa-fw{display:flex;flex-direction:column;gap:5px;min-width:0}
+.eqa-nota{font-size:12px;color:#7a8499;padding-left:4px}
+.eqa-f input.auto{background:#f1f5ff;border-color:#9fb0d6}
