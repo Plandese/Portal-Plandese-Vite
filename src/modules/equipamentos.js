@@ -7,6 +7,7 @@ import { fmt, fmtPT } from '../utils/helpers.js';
 import { showToast, closeModal, openModal } from './navigation.js';
 import { obraEmCurso } from '../config.js';
 import { abrirEqDocs, contarEqDocs, eqDocsSincronizar, eqDocsMoverPasta } from './eq-docs.js';
+import { eqAlertasAbrir, eqRevisao, eqAlertasNivel, eqAlertasPilula, eqRevisaoCurta } from './eq-alertas.js';
 
 let EQUIPAMENTOS  = JSON.parse(localStorage.getItem('plandese_eq')||'[]');
 let EQ_MOVIMENTOS = JSON.parse(localStorage.getItem('plandese_eq_mov')||'[]');
@@ -112,6 +113,8 @@ function eqFromRow(row){
     seguroValidade:row.seguro_validade||'', ipoValidade:row.ipo_validade||'',
     ...('ultima_inspecao' in row ? {ultimaInspecao:row.ultima_inspecao||''} : {}),
     ...('ultima_manutencao' in row ? {ultimaManutencao:row.ultima_manutencao||''} : {}),
+    ...('rev_intervalo_km' in row ? {revIntervaloKm:row.rev_intervalo_km??'', revIntervaloMeses:row.rev_intervalo_meses??'', revUltimaKm:row.rev_ultima_km??'',
+        revProximaKm:row.rev_proxima_km??'', revProximaData:row.rev_proxima_data||'', revAvisoKm:row.rev_aviso_km??'', alertasNotas:row.alertas_notas||''} : {}),
     fornecedor:row.fornecedor||'', dataAquisicao:row.data_aquisicao||'',
     valorAquisicao:row.valor_aquisicao==null?'':row.valor_aquisicao, garantiaAte:row.garantia_ate||''
   };
@@ -138,7 +141,9 @@ function eqToRowTudo(eq){
     valor_aquisicao:eqNum(eq.valorAquisicao), garantia_ate:eq.garantiaAte||null,
     atualizado_em:new Date().toISOString(),
     ...(eq.ultimaInspecao!==undefined?{ultima_inspecao:eq.ultimaInspecao||null}:{}),
-    ...(eq.ultimaManutencao!==undefined?{ultima_manutencao:eq.ultimaManutencao||null}:{})
+    ...(eq.ultimaManutencao!==undefined?{ultima_manutencao:eq.ultimaManutencao||null}:{}),
+    ...(eq.revIntervaloKm!==undefined?{rev_intervalo_km:eqNum(eq.revIntervaloKm), rev_intervalo_meses:eqNum(eq.revIntervaloMeses), rev_ultima_km:eqNum(eq.revUltimaKm),
+        rev_proxima_km:eqNum(eq.revProximaKm), rev_proxima_data:eq.revProximaData||null, rev_aviso_km:eqNum(eq.revAvisoKm), alertas_notas:eq.alertasNotas||null}:{})
   };
 }
 function eqManutFromRow(row){
@@ -232,7 +237,7 @@ function _eqRowDesk(eq){
     <td>${eqPropBadge(eq)}</td>
     <td>${eqEstadoBadge(eq.estado)}</td>
     <td>${eqSit(eq)==='em_obra'?eqEsc(eqObraNome(eq)||'—'):eqSitBadge(eq)}${quando?` <small class="eq-t-quando">${eqEsc(quando)}</small>`:''}</td>
-    <td>${fd(pend[0])}</td><td>${_eqDataPrazo(eq.ipoValidade)}</td></tr>`;
+    <td>${eqRevisaoCurta(eq)||fd(pend[0])}</td><td>${_eqDataPrazo(eq.ipoValidade)}</td></tr>`;
 }
 // Data com cor pelo prazo: vermelho se já passou, âmbar se faltam ≤ 30 dias
 function _eqDataPrazo(iso){
@@ -242,7 +247,7 @@ function _eqDataPrazo(iso){
   return cor ? `<b style="color:${cor}" title="${dias<0?'Caducada há '+(-dias)+' dias':'Faltam '+dias+' dias'}">${eqDatePT(iso.slice(0,10))}</b>` : eqDatePT(iso.slice(0,10));
 }
 function _eqTabelaDesk(lista){
-  return `<div class="eq-tbl-wrap"><table class="eq-tbl"><thead><tr><th>Equipamento</th><th>Categoria</th><th>Código / Matrícula</th><th>Propriedade</th><th>Estado</th><th>Obra / Centro de custo</th><th>Próx. manutenção</th><th>Próx. inspeção</th></tr></thead><tbody>${lista.map(_eqRowDesk).join('')}</tbody></table></div>`;
+  return `<div class="eq-tbl-wrap"><table class="eq-tbl"><thead><tr><th>Equipamento</th><th>Categoria</th><th>Código / Matrícula</th><th>Propriedade</th><th>Estado</th><th>Obra / Centro de custo</th><th>Próx. revisão</th><th>Próx. inspeção</th></tr></thead><tbody>${lista.map(_eqRowDesk).join('')}</tbody></table></div>`;
 }
 function _eqCardDesk(eq){
   const ult = eqLocalTxt(eq);
@@ -254,7 +259,7 @@ function _eqCardDesk(eq){
     <div class="d-card-top eq-d-top"><span class="d-ic">${_EQ_IC[eqCatNorm(eq.categoria)]}</span>
       <div class="d-card-tt"><b title="${eqEsc(eq.nome)}">${eqEsc(eq.nome)}</b><small>${sub||eqEsc(EQ_CATS[eqCatNorm(eq.categoria)].label)}</small></div>${eqEstadoBadge(eq.estado)}</div>
     <div class="eq-d-loc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg><span>${eqEsc(ult)}</span>${quando?`<small>${quando}</small>`:''}</div>
-    <div class="d-card-kv"><div>Próx. manutenção<b>${fd(pend[0])}</b></div><div>Próx. inspeção<b>${_eqDataPrazo(eq.ipoValidade)}</b></div></div>
+    <div class="d-card-kv"><div>Próx. revisão<b>${eqRevisaoCurta(eq)||fd(pend[0])}</b></div><div>Próx. inspeção<b>${_eqDataPrazo(eq.ipoValidade)}</b></div></div>
   </div>`;
 }
 document.addEventListener('click', ev => {
@@ -664,7 +669,8 @@ function _eqBuscaRowHtml(eq){
   const ult  = eqLocalTxt(eq);
   const sub  = [eq.matricula, eq.codigo&&('Nº '+eq.codigo), eq.marcaModelo].filter(Boolean).map(eqEsc).join(' · ');
   const pend = eqPendentes(eq.id).length;
-  const vals = eqValChip('Seguro',eq.seguroValidade)+eqValChip('IPO',eq.ipoValidade)+eqValChip('Garantia',eq.garantiaAte);
+  const rv = eqRevisao(eq);
+  const vals = (rv.nivel&&rv.nivel!=='ok'?`<span class="eq-val-chip ${rv.nivel}" title="${eqEsc(rv.resumo)}">${eqEsc(rv.resumo)}</span>`:'')+eqValChip('Seguro',eq.seguroValidade)+eqValChip('IPO',eq.ipoValidade)+eqValChip('Garantia',eq.garantiaAte);
   return `<div class="card eq-row" style="padding:12px 16px;margin-bottom:8px;cursor:pointer" onclick="abrirEqDetalhe('${eq.id}')">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
@@ -682,6 +688,11 @@ function _eqBuscaRowHtml(eq){
 }
 
 function eqAbrirDocs(id){ const eq=EQUIPAMENTOS.find(e=>e.id===id); abrirEqDocs(eq, EQUIPAMENTOS); }
+// Alertas: revisão por km/horas e por data, inspeção e seguro (guarda na Supabase e redesenha)
+function eqAbrirAlertas(id){
+  const eq=EQUIPAMENTOS.find(e=>e.id===id); if(!eq) return;
+  eqAlertasAbrir(eq, ()=>{ saveEqLocal(); renderEquipamentos(); if(document.getElementById('modal-eq-det')?.classList.contains('open')) abrirEqDetalhe(id); });
+}
 function eqDocsContar(id){ contarEqDocs(EQUIPAMENTOS.find(e=>e.id===id), EQUIPAMENTOS).then(n=>{ const el=document.getElementById('meqd-docn'); if(el&&n){ el.textContent=n; el.style.display=''; } }).catch(()=>{}); }
 window.eqDocsAtualizou = id => eqDocsContar(id);
 // Janela de detalhe do equipamento: escolher entre QR, manutenção, histórico e edição
@@ -732,6 +743,7 @@ function abrirEqDetalhe(id){
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">
       ${opt(`<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M3 11h8V3H3v8zm2-6h4v4H5V5zM3 21h8v-8H3v8zm2-6h4v4H5v-4zM13 3v8h8V3h-8zm6 6h-4V5h4v4zM13 13h2v2h-2zm2 2h2v2h-2zm2-2h2v2h-2zm-4 4h2v2h-2zm2 2h2v2h-2zm2-4h2v2h-2zm0 4h2v2h-2z"/></svg>`,'QR Code','Ver e imprimir o código do equipamento',`showQrCode('${eq.id}')`)}
       ${opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,'Manutenção','Pedidos e registos de manutenção',`openEqManut('${eq.id}')`,pend?`<span class="eq-pend-dot">${pend}</span>`:'')}
+      ${opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,'Alertas',eqEsc(eqRevisao(eq).resumo||'Revisão por km e data, inspeção e seguro'),`eqAbrirAlertas('${eq.id}')`,(n=>n?eqAlertasPilula(n):'')(eqAlertasNivel(eq)==='ok'?eqRevisao(eq).nivel:eqAlertasNivel(eq)))}
       ${opt(`<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>`,'Histórico','Movimentos e localizações anteriores',`showEqHistorico('${eq.id}')`)}
       ${opt(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,'Documentação','Documentos, seguros, manutenções, garantias, sinistros e fotos',`eqAbrirDocs('${eq.id}')`,'<span class="eq-doc-n" id="meqd-docn" style="display:none"></span>')}
       ${opt(`<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,'Editar registo','Alterar os dados do equipamento',`editEquipamento('${eq.id}')`)}
@@ -1619,7 +1631,7 @@ export {
   initEqMap, refreshEqMap,
   openEqModal, editEquipamento, saveEquipamento, apagarEquipamento,
   showQrCode, printQrCode, showEqHistorico, exportEquipamentosXLSX, eqAluguerClick, eqQrAbrir, eqQrFechar, eqQrFoto, eqObrasPickerFiltra, eqObrasPickerEscolher,
-  openEqManut, eqAbrirDocs, eqManutFotoAbrir, abrirEqDetalhe, eqVerLocalizacao, addEqManut, toggleEqManut, removeEqManut, eqManutFromRow,
+  openEqManut, eqAbrirDocs, eqAbrirAlertas, eqManutFotoAbrir, abrirEqDetalhe, eqVerLocalizacao, addEqManut, toggleEqManut, removeEqManut, eqManutFromRow,
   switchEqView, renderEqPorObra, abrirEqObraDetalhe, eqRecolhaFeita, eqRetirarDaObra, eqColocarEmObra,
   renderEqManutBoard, abrirEqManutPicker, eqManutPickFiltra, eqTransfAbrir,
   sbLoadEquipamentos, sbFetchEquipamentoById, sbUpsertEquipamento, sbUpdateEquipamentoLocal,

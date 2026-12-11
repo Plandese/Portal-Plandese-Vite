@@ -9,6 +9,7 @@ import { obraVisivelPara, obraEmCurso } from '../config.js';
 import { canAccessSection } from './permissions.js';
 import { podeAprovarObra } from './ponto.js';
 import { ehAprovadorFaturas } from './faturas.js';
+import { eqRevisao, eqAlertasDeLinha } from './eq-alertas.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -58,7 +59,7 @@ export async function carregarPainelDados(forcar = false) {
     q(podePonto, async () => { const { data, error } = await sb.from('registos_ponto').select('colab_numero,obra_id,tipo').eq('data', hoje); if (error) throw error; return data || []; }, []),
     q(podeCmp, async () => { const { data, error } = await sb.from('pedidos_compra').select('id,estado,urgencia,obra_id'); if (error) throw error; return data || []; }, []),
     q(podeFat || podeApr || podeTes, async () => { const { data, error } = await sb.from('faturas').select('id,status,data_pag,total,centro_custo').in('status', ['extraida', 'rever', 'pendente_aprovacao', 'aguarda_diretor', 'aprovada']).eq('teste', false); if (error) throw error; return data || []; }, []),
-    q(podeEq, async () => { const { data, error } = await sb.from('equipamentos').select('id,estado,ultimo_registo,ultimo_local'); if (error) throw error; return data || []; }, []),
+    q(podeEq, async () => { const { data, error } = await sb.from('equipamentos').select('*'); if (error) throw error; return data || []; }, []),
     q(podeEq, async () => { const { data, error } = await sb.from('eq_manutencoes').select('id,equip_id').eq('estado', 'pendente'); if (error) throw error; return data || []; }, []),
     q(podeComb, async () => { const { data, error } = await sb.from('registos_combustivel').select('data,litros,obra_id,obra_nome,aprovacao').gte('data', seg); if (error) throw error; return data || []; }, []),
   ]);
@@ -100,6 +101,8 @@ export async function carregarPainelDados(forcar = false) {
   const manutMeus = manut.filter(m => S.currentUser?.role !== 'diretor_obra' || idsMeus.has(m.equip_id));
 
   const limite30 = Date.now() - 30 * 864e5;
+  // Revisões (por km/horas ou data) em atraso e a aproximar, sem os equipamentos do Arquivo
+  const revs = equipsMeus.filter(e => e.situacao !== 'arquivo').map(e => eqRevisao(eqAlertasDeLinha(e)).nivel);
   const semLocal = equipsMeus.filter(e => e.ultimo_registo && new Date(e.ultimo_registo).getTime() < limite30).length;
 
   const presentes = new Set(regsHoje.filter(r => ['Presença', 'Normal', 'Hora Extra'].includes(r.tipo || 'Presença') && obraVisivelPara(S.currentUser, S.OBRAS, r.obra_id)).map(r => r.colab_numero));
@@ -122,6 +125,7 @@ export async function carregarPainelDados(forcar = false) {
     fatVenc: vencidas.length, fatVencEur: somaTot(vencidas), fatProx: aVencer.length, fatProxEur: somaTot(aVencer),
     eqParados: equipsMeus.filter(e => ['parada', 'oficina'].includes(e.estado)).length,
     manutPend: manutMeus.length, semLocal,
+    revAtraso: revs.filter(n => n === 'bad').length, revProx: revs.filter(n => n === 'warn').length,
     combPend: comb.filter(r => r.aprovacao === 'pendente' && obraVisivelPara(S.currentUser, S.OBRAS, r.obra_id)).length,
     litrosSemana: [...litrosPorObra.values()].reduce((s, v) => s + v, 0),
     litrosPorObra: [...litrosPorObra.entries()].sort((x, y) => y[1] - x[1]),
@@ -158,6 +162,8 @@ function itensAtencao(d) {
   if (a.cmp && d.pedPend) add(d.pedUrg ? 'bad' : 'warn', 'carrinho', `${pl(d.pedPend, 'pedido de compra', 'pedidos de compra')} por aprovar${d.pedUrg ? ` · ${pl(d.pedUrg, 'urgente', 'urgentes')}` : ''}`, 'compras');
   if (a.comb && d.combPend) add('warn', 'gota', `${pl(d.combPend, 'registo de gasóleo', 'registos de gasóleo')} por aprovar`, 'combustivel');
   if (a.eq && d.eqParados) add('bad', 'equip', `${pl(d.eqParados, 'equipamento parado ou em oficina', 'equipamentos parados ou em oficina')}`, 'equipamentos');
+  if (a.eq && d.revAtraso) add('bad', 'equip', `${pl(d.revAtraso, 'revisão de equipamento em atraso', 'revisões de equipamentos em atraso')}`, 'equipamentos');
+  if (a.eq && d.revProx) add('warn', 'equip', `${pl(d.revProx, 'revisão de equipamento a aproximar', 'revisões de equipamentos a aproximar')}`, 'equipamentos');
   if (a.eq && d.manutPend) add('info', 'equip', `${pl(d.manutPend, 'manutenção pendente', 'manutenções pendentes')}`, 'equipamentos');
   if (a.eq && d.semLocal) add('info', 'pin', `${pl(d.semLocal, 'equipamento', 'equipamentos')} sem localização há mais de 30 dias`, 'equipamentos');
   const ordem = { bad: 0, warn: 1, info: 2 };
