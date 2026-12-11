@@ -19,6 +19,7 @@ const MAX_MB = 25;
 const TIPOS = {
   equipamento:         'Equipamentos',
   pequeno_equipamento: 'Pequenos equipamentos',
+  contentor:           'Contentores',
   veiculo_passageiros: 'Ligeiros de passageiros',
   veiculo_mercadorias: 'Ligeiros de mercadorias',
   veiculo_pesado:      'Pesados',
