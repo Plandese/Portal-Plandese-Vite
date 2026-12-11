@@ -32,10 +32,10 @@ function genEqId(){ return 'EQ' + Date.now().toString(36).toUpperCase(); }
 const EQ_CATS = {
   equipamento:         {label:'Equipamento',                       cls:'eq-cat-equipamento'},
   pequeno_equipamento: {label:'Pequenos equipamentos',             cls:'eq-cat-peq'},
-  contentor:           {label:'Contentores',                       cls:'eq-cat-cont'},
   veiculo_passageiros: {label:'Veículo ligeiro de passageiros',    cls:'eq-cat-vpass'},
   veiculo_mercadorias: {label:'Veículo ligeiro de mercadorias',    cls:'eq-cat-vmerc'},
-  veiculo_pesado:      {label:'Veículo pesado',                    cls:'eq-cat-vpes'}
+  veiculo_pesado:      {label:'Veículo pesado',                    cls:'eq-cat-vpes'},
+  contentor:           {label:'Contentores',                       cls:'eq-cat-cont'}
 };
 // Valores antigos (maquina/ferramenta/outro/veiculo) passam para as novas categorias
 function eqCatNorm(c){
