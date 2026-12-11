@@ -57,7 +57,7 @@ function combPickerRender(){
   const itens=[..._combEqOpts.entries()];
   const cats=[...new Set(itens.map(([,e])=>e.categoria).filter(Boolean))];
   document.getElementById('comb-picker-chips').innerHTML=cats.length>1
-    ? [['','Todos'],...cats.map(c=>[c,(EQ_CATS[c]?.label||c)+'s'])].map(([c,l])=>
+    ? [['','Todos'],...cats.map(c=>[c,(l=>/s$/.test(l)?l:l+'s')(EQ_CATS[c]?.label||c)])].map(([c,l])=>
         `<button type="button" class="comb-picker-chip" aria-pressed="${_combPickerCat===c}" onclick="combPickerSetCat('${c}')">${_escH(l)}</button>`).join('')
     : '';
   // Cada palavra pesquisada tem de aparecer (em qualquer ordem) — ex.: "lagos sy35"

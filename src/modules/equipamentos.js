@@ -31,6 +31,7 @@ function genEqId(){ return 'EQ' + Date.now().toString(36).toUpperCase(); }
 // ── Categorias ─────────────────────────
 const EQ_CATS = {
   equipamento:         {label:'Equipamento',                       cls:'eq-cat-equipamento'},
+  pequeno_equipamento: {label:'Pequenos equipamentos',             cls:'eq-cat-peq'},
   veiculo_passageiros: {label:'Veículo ligeiro de passageiros',    cls:'eq-cat-vpass'},
   veiculo_mercadorias: {label:'Veículo ligeiro de mercadorias',    cls:'eq-cat-vmerc'},
   veiculo_pesado:      {label:'Veículo pesado',                    cls:'eq-cat-vpes'}
@@ -183,6 +184,7 @@ let _eqVista = 'lista';   // 'lista' (por defeito) | 'cartoes'
 try{ if(localStorage.getItem('plandese_eq_vista')==='cartoes') _eqVista='cartoes'; }catch(e){}
 const _EQ_IC = {
   equipamento:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2 2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M5 16v-4h5v4M10 12l4-7 5 5M19 10l1.5 4H17"/></svg>',
+  pequeno_equipamento:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
   veiculo_passageiros:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>',
   veiculo_mercadorias:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17V8a1 1 0 0 1 1-1h9v10M13 10h4l3 3v4h-2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M9 17h6"/></svg>',
   veiculo_pesado:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 17V6a1 1 0 0 1 1-1h11v12M13 9h5l3 4v4"/><circle cx="5.5" cy="17.5" r="2"/><circle cx="10.5" cy="17.5" r="2"/><circle cx="18" cy="17.5" r="2"/><path d="M1 17h2.5M12.5 17H16"/></svg>'
@@ -201,7 +203,7 @@ function _eqRenderKpisDesk(){
     + k('yellow','Em manutenção',n('manutencao'),'manutenção ou oficina')+k('red','Parados',n('parada'),'sem poder trabalhar')
     + k('orange','Validades',expira,'seguro, IPO ou garantia a ≤ 30 dias');
 }
-const _EQ_CAT_CURTO = {equipamento:'Equipamento', veiculo_passageiros:'Ligeiros passageiros', veiculo_mercadorias:'Ligeiros mercadorias', veiculo_pesado:'Pesados'};
+const _EQ_CAT_CURTO = {equipamento:'Equipamento', pequeno_equipamento:'Pequenos equipamentos', veiculo_passageiros:'Ligeiros passageiros', veiculo_mercadorias:'Ligeiros mercadorias', veiculo_pesado:'Pesados'};
 function _eqRenderChipsDesk(){
   const box = document.getElementById('eq-chips-d');
   if(!box) return;
@@ -977,7 +979,7 @@ function eqVerLocalizacao(id){
   });
   setTimeout(()=>{
     const lat=parseFloat(eq.ultimoLat), lng=parseFloat(eq.ultimoLng);
-    const colors={equipamento:'#6D28D9',veiculo_passageiros:'#1D4ED8',veiculo_mercadorias:'#0F766E',veiculo_pesado:'#B45309'};
+    const colors={equipamento:'#6D28D9',pequeno_equipamento:'#BE185D',veiculo_passageiros:'#1D4ED8',veiculo_mercadorias:'#0F766E',veiculo_pesado:'#B45309'};
     _eqLocMap = L.map('meql-map').setView([lat,lng],15);
     _eqCamadasMapa(_eqLocMap);
     const icon=L.divIcon({className:'',
@@ -1062,7 +1064,7 @@ function refreshEqMap(){
   }
   if(mapEl)   mapEl.style.display  ='';
   if(emptyEl) emptyEl.style.display='none';
-  const colors={equipamento:'#6D28D9',veiculo_passageiros:'#1D4ED8',veiculo_mercadorias:'#0F766E',veiculo_pesado:'#B45309'};
+  const colors={equipamento:'#6D28D9',pequeno_equipamento:'#BE185D',veiculo_passageiros:'#1D4ED8',veiculo_mercadorias:'#0F766E',veiculo_pesado:'#B45309'};
   const bounds=[];
   withLoc.forEach(eq=>{
     const lat=parseFloat(eq.ultimoLat), lng=parseFloat(eq.ultimoLng);

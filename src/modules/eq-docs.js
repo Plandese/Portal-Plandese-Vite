@@ -18,6 +18,7 @@ const BUCKET_ANTIGO = 'eq-documentos';
 const MAX_MB = 25;
 const TIPOS = {
   equipamento:         'Equipamentos',
+  pequeno_equipamento: 'Pequenos equipamentos',
   veiculo_passageiros: 'Ligeiros de passageiros',
   veiculo_mercadorias: 'Ligeiros de mercadorias',
   veiculo_pesado:      'Pesados',
